@@ -16,6 +16,7 @@ export interface Kpi { label: string; value: number | null; kind: "ms" | "count"
 export interface RankRow { name: string; sub: string; count: number; weight: number }
 export interface Tab { id: string; label: string; col: string; count_label: string | null; weight_kind: "ms" | "secs" | "bytes" | null; note: string | null; rows: RankRow[] }
 export interface Stats {
+  db: { path: string; total_rows: number };
   source: Source;
   period: Period;
   label: string;

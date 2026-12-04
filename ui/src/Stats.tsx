@@ -174,6 +174,10 @@ export default function StatsView({ onWrapped, onDashboard }: { onWrapped: () =>
               </div>
               {rows.length === 0 ? (
                 <div className="s-empty">No {source === "screen" ? "tracker samples" : source === "github" ? "commits" : source === "youtube" ? "watch history" : "plays"} in this period.{" "}
+                  <div className="s-dbinfo">
+                    Database in use: <code>{d.db.path || "unknown"}</code>, {fmtN(d.db.total_rows)} {source === "screen" ? "samples" : source === "github" ? "commits" : source === "youtube" ? "videos" : "plays"} in total.
+                    {d.db.total_rows === 0 && " This file has no data for this source. If you expected data, you are probably looking at a different wrapped.db than the one you imported into. Set the right one once in PowerShell: setx WRAPPED_DB \"C:\\full\\path\\wrapped.db\" then reopen the app."}
+                  </div>
                   {source === "spotify" && <>Import your export: <code>wrapped spotify import PATH</code></>}
                   {source === "youtube" && <>Import your Takeout: <code>wrapped youtube import PATH</code></>}
                   {source === "github" && <>Sync: <code>wrapped github sync --user NAME</code></>}

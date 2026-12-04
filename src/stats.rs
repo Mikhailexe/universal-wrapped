@@ -381,7 +381,21 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
         ),
     };
 
+    let table = match source {
+        "spotify" => "spotify_plays",
+        "youtube" => "youtube_watches",
+        "github" => "github_commits",
+        _ => "samples",
+    };
+    let total_rows: i64 = conn
+        .query_row(&format!("SELECT COUNT(*) FROM {}", table), [], |r| r.get(0))
+        .unwrap_or(0);
+    let db_path = conn
+        .path()
+        .map(|p| std::fs::canonicalize(p).map(|c| c.to_string_lossy().trim_start_matches(r"\\?\").to_string()).unwrap_or_else(|_| p.to_string()))
+        .unwrap_or_default();
     Ok(json!({
+        "db": { "path": db_path, "total_rows": total_rows },
         "source": source, "period": period, "label": label,
         "value_kind": src.value_kind(),
         "kpis": kpis,
