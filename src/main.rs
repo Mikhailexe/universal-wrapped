@@ -1,7 +1,7 @@
 use chrono::{Local, TimeZone};
 use clap::{Parser, Subcommand};
 use std::{thread, time::Duration};
-use wrapped::{db, github, recap, report, tracker};
+use wrapped::{db, github, recap, report, tracker, youtube};
 
 #[derive(Parser)]
 #[command(name = "wrapped", about = "Universal Wrapped, Stage 0: window tracker + GitHub connector")]
@@ -45,6 +45,24 @@ enum Cmd {
     /// GitHub activity: import and summarize
     #[command(subcommand)]
     Github(GithubCmd),
+    /// YouTube watch history from a Google Takeout export
+    #[command(subcommand)]
+    Youtube(YoutubeCmd),
+}
+
+#[derive(Subcommand)]
+enum YoutubeCmd {
+    /// Import watch-history.json or .html (a file, or the unzipped Takeout folder)
+    Import {
+        path: String,
+    },
+    /// Summarize imported watch history
+    Summary {
+        #[arg(long, default_value_t = 8)]
+        weeks: usize,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -185,6 +203,39 @@ fn main() {
                 println!("GitHub: not synced yet. Run: wrapped github sync");
             }
         }
+        Cmd::Youtube(YoutubeCmd::Import { path }) => match youtube::import_path(&conn, &path) {
+            Ok(s) => {
+                println!("Imported YouTube history from {} file(s).", s.files);
+                println!("  {} entries read, {} new, {} skipped (removed videos or unreadable)", s.rows_seen, s.inserted, s.skipped_bad);
+                if let (Some(a), Some(b)) = (&s.first, &s.last) {
+                    println!("  range: {} .. {}", a, b);
+                }
+            }
+            Err(e) => {
+                eprintln!("import failed: {}", e);
+                std::process::exit(1);
+            }
+        },
+        Cmd::Youtube(YoutubeCmd::Summary { weeks, limit }) => match youtube::summary(&conn, weeks, limit) {
+            Ok(s) if s.total == 0 => println!("No YouTube data yet. Run: wrapped youtube import <path>"),
+            Ok(s) => {
+                println!("YouTube: {} videos watched", s.total);
+                println!();
+                println!("Top channels:");
+                for (i, (c, n)) in s.top_channels.iter().enumerate() {
+                    println!("{:>2}. {:<35} {}", i + 1, c, plural(*n, "video"));
+                }
+                println!();
+                println!("By week:");
+                for (w, n) in &s.weeks {
+                    println!("  {}  {}", w, plural(*n, "video"));
+                }
+            }
+            Err(e) => {
+                eprintln!("query failed: {}", e);
+                std::process::exit(1);
+            }
+        },
         Cmd::Github(GithubCmd::Sync { user, lang_limit, commit_repos, days }) => {
             let client = github::Client::from_env();
             if !client.has_token() {

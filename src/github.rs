@@ -5,11 +5,13 @@
 //! It is never stored in the database or written anywhere by this app.
 //! Without a token, only public data is imported.
 
-use chrono::{DateTime, Datelike, Utc};
+use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::fmt;
+
+use crate::util;
 
 const API: &str = "https://api.github.com";
 const UA: &str = "universal-wrapped/0.1";
@@ -185,7 +187,7 @@ pub fn sync(
                 .execute(
                     "INSERT OR IGNORE INTO github_events (id, kind, repo, created_at, week)
                      VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![id, kind, repo, created, iso_week(created)],
+                    params![id, kind, repo, created, util::iso_week(created)],
                 )
                 .map_err(|e| err(None, e.to_string()))?;
             events_stored += changed;
@@ -311,7 +313,7 @@ pub fn sync(
                     .execute(
                         "INSERT OR IGNORE INTO github_commits (repo, sha, committed_at, week, message)
                          VALUES (?1, ?2, ?3, ?4, ?5)",
-                        params![full, sha, date, iso_week(date), message],
+                        params![full, sha, date, util::iso_week(date), message],
                     )
                     .map_err(|e| err(None, e.to_string()))?;
                 commits_stored += changed;
@@ -470,16 +472,6 @@ pub fn summary(conn: &Connection, weeks: usize, limit: usize) -> Result<Option<S
     }))
 }
 
-/// "2026-W49" from an RFC3339 timestamp.
-fn iso_week(rfc3339: &str) -> String {
-    DateTime::parse_from_rfc3339(rfc3339)
-        .map(|d| {
-            let w = d.iso_week();
-            format!("{}-W{:02}", w.year(), w.week())
-        })
-        .unwrap_or_default()
-}
-
 /// Human-readable byte size: 1.5 MB, 230 KB, 900 B.
 pub fn fmt_bytes(b: i64) -> String {
     if b >= 1_000_000 {
@@ -494,13 +486,6 @@ pub fn fmt_bytes(b: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn week_format() {
-        assert_eq!(iso_week("2026-12-04T15:00:00Z"), "2026-W49");
-        // Dec 29, 2025 is in ISO week 1 of 2026.
-        assert_eq!(iso_week("2025-12-29T10:00:00Z"), "2026-W01");
-    }
 
     #[test]
     fn bytes_format() {

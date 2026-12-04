@@ -77,3 +77,18 @@ Source: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-r
 - Time = until the next sample. A gap over 30 seconds (PC asleep, tracker off) is not counted.
 - It does not detect idle time yet (if you walk away with a window open, it counts).
 - It stores window titles too. Keep wrapped.db private.
+
+## YouTube watch history (Google Takeout)
+1. Go to https://takeout.google.com, deselect all, select only "YouTube and YouTube Music",
+   click "All YouTube data included", keep only "history", choose format JSON if offered
+   (HTML also works), then export and download the ZIP. Unzip it.
+2. Import (a file or the whole unzipped folder):
+
+       .\target\release\wrapped.exe youtube import C:\path\to\Takeout
+
+3. Summary:
+
+       .\target\release\wrapped.exe youtube summary
+
+Notes: re-importing is safe (duplicates are skipped). Removed videos are skipped.
+HTML files only parse with English dates; the clock is read as your PC's local time.

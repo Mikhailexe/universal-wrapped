@@ -51,7 +51,16 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             username TEXT NOT NULL,
             synced_at TEXT NOT NULL,
             mode TEXT NOT NULL          -- how the last sync ran (token / public)
-        );",
+        );
+        CREATE TABLE IF NOT EXISTS youtube_watches (
+            video_id TEXT NOT NULL,
+            watched_at TEXT NOT NULL,   -- RFC3339 UTC (HTML imports read the Takeout clock as local time)
+            title TEXT NOT NULL,
+            channel TEXT NOT NULL,
+            week TEXT NOT NULL,         -- ISO week
+            PRIMARY KEY (video_id, watched_at)
+        );
+        CREATE INDEX IF NOT EXISTS idx_youtube_watches_week ON youtube_watches(week);",
     )
 }
 
