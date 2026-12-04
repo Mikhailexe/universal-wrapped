@@ -1,10 +1,10 @@
 use chrono::{Local, TimeZone};
 use clap::{Parser, Subcommand};
 use std::{thread, time::Duration};
-use wrapped::{db, report, tracker};
+use wrapped::{db, github, recap, report, tracker};
 
 #[derive(Parser)]
-#[command(name = "wrapped", about = "Universal Wrapped, Stage 0: window tracker")]
+#[command(name = "wrapped", about = "Universal Wrapped, Stage 0: window tracker + GitHub connector")]
 struct Cli {
     /// Path to the SQLite file
     #[arg(long, default_value = "wrapped.db", global = true)]
@@ -28,6 +28,61 @@ enum Cmd {
         #[arg(long, default_value_t = 30)]
         max_gap: i64,
     },
+    /// Recap of a week or month: screen time + GitHub activity together
+    Recap {
+        /// Previous full week instead of this week so far
+        #[arg(long)]
+        last_week: bool,
+        /// Recap a month: no value = this month so far, or a month like 2026-11
+        #[arg(long, value_name = "YYYY-MM", num_args = 0..=1, default_missing_value = "")]
+        month: Option<String>,
+        #[arg(long, default_value_t = 5)]
+        limit: usize,
+        /// Seconds. Gaps longer than this are not counted.
+        #[arg(long, default_value_t = 30)]
+        max_gap: i64,
+    },
+    /// GitHub activity: import and summarize
+    #[command(subcommand)]
+    Github(GithubCmd),
+}
+
+#[derive(Subcommand)]
+enum GithubCmd {
+    /// Import events, repos and languages from the GitHub API.
+    /// Reads the token from the GITHUB_TOKEN env var; without it, public data only.
+    Sync {
+        /// GitHub username. Defaults to the token's owner.
+        #[arg(long)]
+        user: Option<String>,
+        /// How many of the most recently pushed repos get language stats
+        /// (one API request per repo; without a token you only have 60/hour)
+        #[arg(long, default_value_t = 30)]
+        lang_limit: usize,
+        /// How many of the most recently pushed repos get scanned for your commits
+        #[arg(long, default_value_t = 30)]
+        commit_repos: usize,
+        /// How far back the commit scan looks, in days
+        #[arg(long, default_value_t = 365)]
+        days: u32,
+    },
+    /// Summarize the imported GitHub activity
+    Summary {
+        /// How many recent weeks to list
+        #[arg(long, default_value_t = 12)]
+        weeks: usize,
+        /// Max repos and languages to list
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
+}
+
+fn plural(n: i64, word: &str) -> String {
+    if n == 1 {
+        format!("{} {}", n, word)
+    } else {
+        format!("{} {}s", n, word)
+    }
 }
 
 fn main() {
@@ -75,6 +130,146 @@ fn main() {
             println!("Top apps today:");
             for (i, (app, secs)) in rows.iter().enumerate() {
                 println!("{:>2}. {:<30} {}", i + 1, app, report::fmt_duration(*secs));
+            }
+        }
+        Cmd::Recap { last_week, month, limit, max_gap } => {
+            let scope = if let Some(m) = month {
+                let parsed = if m.is_empty() {
+                    None
+                } else {
+                    let parts: Vec<&str> = m.split('-').collect();
+                    match (parts.first().and_then(|y| y.parse::<i32>().ok()), parts.get(1).and_then(|mo| mo.parse::<u32>().ok())) {
+                        (Some(y), Some(mo)) if (1..=12).contains(&mo) => Some((y, mo)),
+                        _ => {
+                            eprintln!("Bad --month value \"{}\". Use YYYY-MM, for example 2026-11.", m);
+                            std::process::exit(1);
+                        }
+                    }
+                };
+                recap::Scope::Month(parsed)
+            } else if last_week {
+                recap::Scope::LastWeek
+            } else {
+                recap::Scope::ThisWeek
+            };
+            let r = recap::recap(&conn, scope, max_gap, limit).unwrap_or_else(|e| {
+                eprintln!("query failed: {}", e);
+                std::process::exit(1);
+            });
+            println!("{}", r.label);
+            println!();
+            println!("Screen time tracked: {}", report::fmt_duration(r.tracked_secs));
+            if r.top_apps.is_empty() {
+                println!("No app data in this period. Is the tracker running? (wrapped track)");
+            } else {
+                println!("Top apps:");
+                for (i, (app, secs)) in r.top_apps.iter().enumerate() {
+                    println!("{:>2}. {:<30} {}", i + 1, app, report::fmt_duration(*secs));
+                }
+            }
+            println!();
+            if r.github_synced {
+                println!("GitHub: {}, {} ({} of them pushes)", plural(r.commits, "commit"), plural(r.events, "event"), r.pushes);
+                if !r.top_repos.is_empty() {
+                    println!("Top repos this period:");
+                    for (i, (repo, n)) in r.top_repos.iter().enumerate() {
+                        println!("{:>2}. {:<40} {}", i + 1, repo, plural(*n, "commit"));
+                    }
+                }
+                if !r.languages.is_empty() {
+                    print!("Languages (overall): ");
+                    let parts: Vec<String> = r.languages.iter().take(3).map(|(l, _)| l.clone()).collect();
+                    println!("{}", parts.join(", "));
+                }
+            } else {
+                println!("GitHub: not synced yet. Run: wrapped github sync");
+            }
+        }
+        Cmd::Github(GithubCmd::Sync { user, lang_limit, commit_repos, days }) => {
+            let client = github::Client::from_env();
+            if !client.has_token() {
+                println!("No GITHUB_TOKEN set: importing public data only (60 requests/hour limit).");
+            }
+            match github::sync(&conn, &client, user.as_deref(), lang_limit, commit_repos, days) {
+                Ok(s) => {
+                    println!("Synced GitHub activity for @{} ({}).", s.username, if s.own_account {
+                        "with token, private repos included"
+                    } else if s.used_token {
+                        "with token"
+                    } else {
+                        "public data only"
+                    });
+                    println!(
+                        "  events: {} new, {} total in db (GitHub only serves the last ~90 days)",
+                        s.events_stored, s.events_total
+                    );
+                    if let (Some(o), Some(n)) = (&s.oldest_event, &s.newest_event) {
+                        println!("  event range: {} .. {}", o, n);
+                    }
+                    println!(
+                        "  commits: {} new, {} total in db (last {} days, {} repos scanned)",
+                        s.commits_stored, s.commits_total, s.days, s.commit_repos_scanned
+                    );
+                    println!(
+                        "  repos: {} listed, language stats for {} ({} rows)",
+                        s.repos, s.repos_with_languages, s.language_rows
+                    );
+                }
+                Err(e) => {
+                    eprintln!("sync failed: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
+        Cmd::Github(GithubCmd::Summary { weeks, limit }) => {
+            match github::summary(&conn, weeks, limit) {
+                Ok(None) => {
+                    println!("No GitHub data yet. Run: wrapped github sync");
+                }
+                Ok(Some(s)) => {
+                    println!("GitHub activity for @{} ({})", s.username, s.mode);
+                    println!("Synced: {}. Events cover at most the last ~90 days (GitHub limit).", s.synced_at);
+                    println!();
+                    println!(
+                        "Total: {} commits across {} repos (last year); {} activity events, {} of them pushes (last ~90 days)",
+                        s.total_commits, s.repos_with_commits, s.total_events, s.pushes
+                    );
+                    if !s.top_repos.is_empty() {
+                        println!();
+                        println!("Top repos by commits:");
+                        for (i, (repo, n)) in s.top_repos.iter().enumerate() {
+                            println!("{:>2}. {:<40} {}", i + 1, repo, plural(*n, "commit"));
+                        }
+                    }
+                    if !s.languages.is_empty() {
+                        println!();
+                        println!("Languages (by bytes of code):");
+                        for (i, (lang, bytes)) in s.languages.iter().enumerate() {
+                            println!("{:>2}. {:<20} {}", i + 1, lang, github::fmt_bytes(*bytes));
+                        }
+                        if s.repos_without_languages > 0 {
+                            println!(
+                                "   ({} repos with no language data: empty repos, or over the --lang-limit)",
+                                s.repos_without_languages
+                            );
+                        }
+                    }
+                    if !s.weeks.is_empty() {
+                        println!();
+                        println!("By week:");
+                        for (week, commits, events) in &s.weeks {
+                            println!("  {}  {:>8}, {:>8}", week, plural(*commits, "commit"), plural(*events, "event"));
+                        }
+                        if s.total_commits == 0 && s.total_events == 0 {
+                            println!();
+                            println!("Nothing found. If you expected commits: they are matched by your GitHub username, so commits whose email is not linked to your account are missed.");
+                        }
+                    }
+                }
+                Err(e) => {
+                    eprintln!("query failed: {}", e);
+                    std::process::exit(1);
+                }
             }
         }
     }

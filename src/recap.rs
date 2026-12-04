@@ -1,0 +1,216 @@
+//! Weekly and monthly recaps across every data source in the SQLite file:
+//! window tracking (screen time) plus imported GitHub activity.
+
+use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, TimeZone};
+use rusqlite::{params, Connection};
+
+use crate::report;
+
+pub enum Scope {
+    /// Current ISO week, Monday up to now.
+    ThisWeek,
+    /// Previous full ISO week, Monday to Sunday.
+    LastWeek,
+    /// A calendar month. None = current month to date.
+    Month(Option<(i32, u32)>),
+}
+
+pub struct Recap {
+    pub label: String,
+    pub from_ts: i64,
+    /// Exclusive end bound.
+    pub to_ts: i64,
+    pub tracked_secs: i64,
+    /// (app, seconds)
+    pub top_apps: Vec<(String, i64)>,
+    pub github_synced: bool,
+    pub commits: i64,
+    pub events: i64,
+    pub pushes: i64,
+    /// (repo, commits) in the period
+    pub top_repos: Vec<(String, i64)>,
+    /// (language, bytes) overall, not period-scoped
+    pub languages: Vec<(String, i64)>,
+}
+
+/// Monday 00:00 local of the ISO week containing `d`.
+pub fn week_start(d: NaiveDate) -> NaiveDate {
+    d - Duration::days(d.weekday().num_days_from_monday() as i64)
+}
+
+fn month_bounds(y: i32, m: u32) -> (NaiveDate, NaiveDate) {
+    let start = NaiveDate::from_ymd_opt(y, m, 1).expect("valid month");
+    let end = if m == 12 {
+        NaiveDate::from_ymd_opt(y + 1, 1, 1).unwrap()
+    } else {
+        NaiveDate::from_ymd_opt(y, m + 1, 1).unwrap()
+    };
+    (start, end)
+}
+
+fn local_midnight(d: NaiveDate) -> i64 {
+    Local
+        .from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap())
+        .earliest()
+        .map(|t| t.timestamp())
+        .unwrap_or(0)
+}
+
+fn rfc3339_utc(ts: i64) -> String {
+    DateTime::from_timestamp(ts, 0)
+        .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+        .unwrap_or_default()
+}
+
+pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rusqlite::Result<Recap> {
+    let today = Local::now().date_naive();
+    let (start, end, label) = match scope {
+        Scope::ThisWeek => {
+            let monday = week_start(today);
+            let next = monday + Duration::days(7);
+            let w = monday.iso_week();
+            (
+                monday,
+                next,
+                format!("Week {}-W{:02} ({} to {}, so far)", w.year(), w.week(), fmt_day(monday), fmt_day(next - Duration::days(1))),
+            )
+        }
+        Scope::LastWeek => {
+            let monday = week_start(today) - Duration::days(7);
+            let next = monday + Duration::days(7);
+            let w = monday.iso_week();
+            (
+                monday,
+                next,
+                format!("Week {}-W{:02} ({} to {})", w.year(), w.week(), fmt_day(monday), fmt_day(next - Duration::days(1))),
+            )
+        }
+        Scope::Month(ym) => {
+            let (y, m) = ym.unwrap_or_else(|| (today.year(), today.month()));
+            let (start, end) = month_bounds(y, m);
+            let so_far = if (y, m) == (today.year(), today.month()) { ", so far" } else { "" };
+            (start, end, format!("Month {:04}-{:02} ({} to {}{})", y, m, fmt_day(start), fmt_day(end - Duration::days(1)), so_far))
+        }
+    };
+    let from_ts = local_midnight(start);
+    let to_ts = local_midnight(end);
+
+    let apps_all = report::top_apps(conn, from_ts, to_ts, max_gap, usize::MAX)?;
+    let tracked_secs = apps_all.iter().map(|(_, s)| *s).sum();
+    let top_apps = apps_all.into_iter().take(limit).collect();
+
+    let github_synced: bool = conn
+        .query_row("SELECT COUNT(*) FROM github_sync", [], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0)
+        .unwrap_or(false);
+
+    let (from_s, to_s) = (rfc3339_utc(from_ts), rfc3339_utc(to_ts));
+    let one = |sql: &str| -> rusqlite::Result<i64> {
+        conn.query_row(sql, params![from_s, to_s], |r| r.get(0))
+    };
+    let commits = one("SELECT COUNT(*) FROM github_commits WHERE committed_at >= ?1 AND committed_at < ?2")?;
+    let events = one("SELECT COUNT(*) FROM github_events WHERE created_at >= ?1 AND created_at < ?2")?;
+    let pushes = one("SELECT COUNT(*) FROM github_events WHERE kind = 'PushEvent' AND created_at >= ?1 AND created_at < ?2")?;
+
+    let mut stmt = conn.prepare(
+        "SELECT repo, COUNT(*) FROM github_commits
+         WHERE committed_at >= ?1 AND committed_at < ?2
+         GROUP BY repo ORDER BY 2 DESC, 1 LIMIT ?3",
+    )?;
+    let top_repos: Vec<(String, i64)> = stmt
+        .query_map(params![from_s, to_s, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+
+    let mut stmt = conn.prepare(
+        "SELECT language, SUM(bytes) FROM github_repo_languages GROUP BY language ORDER BY 2 DESC LIMIT ?1",
+    )?;
+    let languages: Vec<(String, i64)> = stmt
+        .query_map(params![limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+
+    Ok(Recap {
+        label,
+        from_ts,
+        to_ts,
+        tracked_secs,
+        top_apps,
+        github_synced,
+        commits,
+        events,
+        pushes,
+        top_repos,
+        languages,
+    })
+}
+
+/// "Nov 30" style.
+fn fmt_day(d: NaiveDate) -> String {
+    d.format("%b %-d").to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    fn mem() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        db::init(&c).unwrap();
+        c
+    }
+
+    #[test]
+    fn monday_of_week() {
+        // 2026-12-04 is a Friday; its ISO week starts Nov 30.
+        assert_eq!(week_start(NaiveDate::from_ymd_opt(2026, 12, 4).unwrap()), NaiveDate::from_ymd_opt(2026, 11, 30).unwrap());
+        // A Monday stays itself.
+        assert_eq!(week_start(NaiveDate::from_ymd_opt(2026, 11, 30).unwrap()), NaiveDate::from_ymd_opt(2026, 11, 30).unwrap());
+        // Sunday belongs to the week that started the previous Monday.
+        assert_eq!(week_start(NaiveDate::from_ymd_opt(2026, 12, 6).unwrap()), NaiveDate::from_ymd_opt(2026, 11, 30).unwrap());
+    }
+
+    #[test]
+    fn month_rollover() {
+        let (s, e) = month_bounds(2026, 12);
+        assert_eq!(s, NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
+        assert_eq!(e, NaiveDate::from_ymd_opt(2027, 1, 1).unwrap());
+    }
+
+    #[test]
+    fn recap_filters_period() {
+        let c = mem();
+        // Screen samples this week (timestamps around now are timezone-dependent,
+        // so use the actual bounds the recap computes).
+        let r = recap(&c, Scope::ThisWeek, 30, 5).unwrap();
+        db::insert_sample(&c, r.from_ts + 60, "code.exe", "a").unwrap();
+        db::insert_sample(&c, r.from_ts + 120, "code.exe", "a").unwrap();
+        db::insert_sample(&c, r.to_ts + 3600, "late.exe", "b").unwrap(); // outside
+        // GitHub rows: one commit inside, one outside.
+        c.execute(
+            "INSERT INTO github_sync (id, username, synced_at, mode) VALUES (1, 'u', '2026-12-04T00:00:00Z', 'test')",
+            [],
+        )
+        .unwrap();
+        let inside = rfc3339_utc(r.from_ts + 3600);
+        let outside = rfc3339_utc(r.to_ts + 3600);
+        c.execute(
+            "INSERT INTO github_commits (repo, sha, committed_at, week, message) VALUES ('u/a', 's1', ?1, '2026-W01', 'x')",
+            params![inside],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO github_commits (repo, sha, committed_at, week, message) VALUES ('u/b', 's2', ?1, '2026-W01', 'x')",
+            params![outside],
+        )
+        .unwrap();
+
+        let r = recap(&c, Scope::ThisWeek, 30, 5).unwrap();
+        assert!(r.github_synced);
+        assert_eq!(r.commits, 1);
+        assert_eq!(r.top_repos, vec![("u/a".to_string(), 1)]);
+        // code.exe: gap 60s capped to 30s, plus last sample counts 30s. late.exe excluded.
+        assert_eq!(r.tracked_secs, 60);
+        assert_eq!(r.top_apps.len(), 1);
+        assert_eq!(r.top_apps[0].0, "code.exe");
+    }
+}
