@@ -64,4 +64,3 @@
 .s-page.th-github  { --accent:#2ea043; --accent2:#56d364; }
 .s-page.th-github .s-heat i.l1 { background:#0e4429; } .s-page.th-github .s-heat i.l2 { background:#006d32; } .s-page.th-github .s-heat i.l3 { background:#26a641; } .s-page.th-github .s-heat i.l4 { background:#39d353; }
 .s-page.th-screen  { --accent:#4c9dff; --accent2:#9ab4d6; }
-.s-rail { scrollbar-color:rgba(255,255,255,.25) transparent; scrollbar-width:thin; }

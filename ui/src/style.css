@@ -5,6 +5,20 @@
   --glass-border:rgba(255,255,255,.16);
 }
 * { box-sizing: border-box; }
+:root { color-scheme: dark; }
+/* Dark, thin, rounded scrollbars everywhere; tinted per stats page. */
+html, body, * { scrollbar-width:thin; scrollbar-color:rgba(160,185,235,.38) transparent; }
+html:has(.th-spotify), .th-spotify { scrollbar-color:rgba(29,185,84,.6) transparent; }
+html:has(.th-youtube), .th-youtube { scrollbar-color:rgba(255,45,45,.6) transparent; }
+html:has(.th-github),  .th-github  { scrollbar-color:rgba(46,160,67,.6) transparent; }
+html:has(.th-screen),  .th-screen  { scrollbar-color:rgba(76,157,255,.6) transparent; }
+/* Fallback for engines without the standard properties (old WebKit). */
+@supports not (scrollbar-color: auto) {
+  ::-webkit-scrollbar { width:10px; height:10px; }
+  ::-webkit-scrollbar-track { background:transparent; }
+  ::-webkit-scrollbar-thumb { background:rgba(160,185,235,.38); border-radius:999px; border:2px solid transparent; background-clip:padding-box; }
+  ::-webkit-scrollbar-thumb:hover { background:rgba(160,185,235,.6); background-clip:padding-box; }
+}
 html { background:var(--bg); }
 body { margin:0; min-height:100vh; color:var(--text);
   font:400 15px/1.5 "Inter Variable",Inter,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
