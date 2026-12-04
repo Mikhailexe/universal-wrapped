@@ -1,7 +1,7 @@
 use chrono::{Local, TimeZone};
 use clap::{Parser, Subcommand};
 use std::{thread, time::Duration};
-use wrapped::{dashboard, db, github, recap, report, spotify, tracker, youtube};
+use wrapped::{dashboard, db, github, nowplaying, recap, report, spotify, tracker, youtube};
 
 #[derive(Parser)]
 #[command(name = "wrapped", about = "Universal Wrapped, Stage 0: window tracker + GitHub connector")]
@@ -19,6 +19,9 @@ enum Cmd {
     Track {
         #[arg(long, default_value_t = 5)]
         interval: u64,
+        /// Do not record Spotify songs from the Windows media session
+        #[arg(long)]
+        no_music: bool,
     },
     /// Show the top apps by time today
     Top {
@@ -138,17 +141,40 @@ fn main() {
         }
     };
     match cli.cmd {
-        Cmd::Track { interval } => {
+        Cmd::Track { interval, no_music } => {
             if !cfg!(windows) {
                 eprintln!("Tracking only works on Windows.");
                 std::process::exit(1);
             }
             println!("Tracking every {}s into {}. Press Ctrl+C to stop.", interval, db_path);
+            if !no_music {
+                println!("Also recording Spotify songs (Windows media session). Use --no-music to turn off.");
+                nowplaying::init();
+            }
+            let mut music = nowplaying::Session::default();
+            let mut music_err_shown = false;
             loop {
+                let ts = Local::now().timestamp();
                 if let Some((app, title)) = tracker::foreground() {
-                    let ts = Local::now().timestamp();
                     if let Err(e) = db::insert_sample(&conn, ts, &app, &title) {
                         eprintln!("write failed: {}", e);
+                    }
+                }
+                if !no_music {
+                    match nowplaying::read_spotify() {
+                        Ok(snap) => {
+                            if let Some(w) = music.observe(ts, snap.as_ref()) {
+                                if let Err(e) = nowplaying::store(&conn, &w) {
+                                    eprintln!("music write failed: {}", e);
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            if !music_err_shown {
+                                eprintln!("Spotify media session not readable: {} (screen tracking continues)", e);
+                                music_err_shown = true;
+                            }
+                        }
                     }
                 }
                 thread::sleep(Duration::from_secs(interval.max(1)));

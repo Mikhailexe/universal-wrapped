@@ -364,7 +364,7 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
 
     let (caveats, unavailable): (Vec<&str>, Vec<&str>) = match src {
         Source::Spotify => (
-            vec!["Source: your Spotify export. Plays under 30 seconds count as skips and are left out."],
+            vec!["Source: your Spotify export, plus songs recorded by `wrapped track` on this PC. Plays under 30 seconds count as skips and are left out."],
             vec!["genre", "earnings", "cover art"],
         ),
         Source::Youtube => (
