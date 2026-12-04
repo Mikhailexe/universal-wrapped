@@ -50,8 +50,10 @@
 .w-left { left:0; width:33%; }
 .w-right { right:0; width:67%; }
 .w-count { position:absolute; bottom:14px; right:18px; font-size:13px; color:#9fb0d0; z-index:5; }
-@keyframes wfade { from { opacity:0; transform:translateY(18px); } to { opacity:1; transform:none; } }
+@keyframes wfade { from { opacity:0; transform:translateX(calc(var(--dir,0) * 46px)) translateY(14px) scale(.98); } to { opacity:1; transform:none; } }
 @keyframes wpop { from { opacity:0; transform:scale(.85); } to { opacity:1; transform:none; } }
 @keyframes wslide { from { opacity:0; transform:translateX(-20px); } to { opacity:1; transform:none; } }
 .w-static *, .w-static { animation:none !important; }
 .w-static .w-rank li { opacity:1; }
+
+@media (prefers-reduced-motion: reduce) { .w-slide, .w-slide *, .w-stage::before, .w-stage::after { animation:none !important; transition:none !important; } }

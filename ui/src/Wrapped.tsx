@@ -241,9 +241,10 @@ export default function Wrapped({ data, err, scope, setScope, tabs, onDashboard,
   const slides = useMemo(() => (data ? buildSlides(data) : []), [data]);
   const [i, setI] = useState(() => Number(/slide=(\d+)/.exec(location.hash)?.[1] ?? 0));
   const touchX = useRef<number | null>(null);
+  const [dir, setDir] = useState(1);
 
 
-  const go = (d: number) => setI((x) => Math.max(0, Math.min(slides.length - 1, x + d)));
+  const go = (d: number) => { setDir(d); setI((x) => Math.max(0, Math.min(slides.length - 1, x + d))); };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -272,7 +273,7 @@ export default function Wrapped({ data, err, scope, setScope, tabs, onDashboard,
     >
       <div className="w-progress">
         {slides.map((sl, n) => (
-          <i key={sl.key} className={n < i ? "done" : n === i ? "cur" : ""} onClick={() => setI(n)} />
+          <i key={sl.key} className={n < i ? "done" : n === i ? "cur" : ""} onClick={() => { setDir(n >= i ? 1 : -1); setI(n); }} />
         ))}
       </div>
       <div className="w-top">
@@ -285,7 +286,7 @@ export default function Wrapped({ data, err, scope, setScope, tabs, onDashboard,
       </div>
       <div className="w-zone w-left" onClick={() => go(-1)} />
       <div className="w-zone w-right" onClick={() => go(1)} />
-      <div className="w-slide" key={`${scope}-${slide.key}`}>{slide.body}</div>
+      <div className="w-slide" key={`${scope}-${slide.key}`} style={{ ["--dir" as string]: dir }}>{slide.body}</div>
       <div className="w-count">{i + 1} / {slides.length}</div>
     </div>
   );

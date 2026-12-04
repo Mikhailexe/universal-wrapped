@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Period, RankRow, Source, Stats, Tab } from "./types";
 import "./stats.css";
 
@@ -34,15 +34,36 @@ function ago(ts: number): string {
   return `${Math.round(s / 86400)} d ago`;
 }
 
-function Kpi({ label, value, kind, note }: Stats["kpis"][number]) {
-  let big = "-", small = "";
+const STATIC = /static/.test(location.hash);
+const reduced = () => STATIC || (typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+/** Counts from 0 up to `to` (integer part) with an ease-out curve. */
+function Count({ to }: { to: number }) {
+  const [v, setV] = useState(reduced() ? to : 0);
+  const raf = useRef(0);
+  useEffect(() => {
+    if (reduced() || to === 0) { setV(to); return; }
+    const t0 = performance.now(), dur = 900;
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / dur);
+      setV(Math.round(to * (1 - Math.pow(1 - k, 3))));
+      if (k < 1) raf.current = requestAnimationFrame(tick);
+    };
+    raf.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf.current);
+  }, [to]);
+  return <>{fmtN(v)}</>;
+}
+
+function Kpi({ label, value, kind, note, idx }: Stats["kpis"][number] & { idx: number }) {
+  let big: React.ReactNode = "-", small = "";
   if (value !== null) {
-    if (kind === "ms") { const d = dur(value); big = d.big; small = d.small; }
+    if (kind === "ms") { const d = dur(value); big = <Count to={Number(d.big)} />; small = d.small; }
     else if (kind === "hour") big = hourLabel(value);
-    else { big = fmtN(value); small = kind === "days" ? " days" : ""; }
+    else { big = <Count to={value} />; small = kind === "days" ? " days" : ""; }
   }
   return (
-    <div className="s-kpi glass">
+    <div className="s-kpi glass" style={{ ["--i" as string]: idx }}>
       <div className="s-kl">{label}</div>
       <div className="s-kb">{big}<span>{small}</span></div>
       <div className="s-kn">{note ?? "\u00a0"}</div>
@@ -56,7 +77,7 @@ function Bars({ values, labels, accent, fmt }: { values: number[]; labels: strin
     <div className="s-bars">
       {values.map((v, i) => (
         <div key={i} className="s-barcol" title={`${labels[i]}: ${fmt(v)}`}>
-          <i className={i === accent ? "hot" : ""} style={{ height: `${Math.max(v > 0 ? 4 : 1, (100 * v) / max)}%` }} />
+          <i className={i === accent ? "hot" : ""} style={{ ["--i" as string]: i, height: `${Math.max(v > 0 ? 4 : 1, (100 * v) / max)}%` }} />
         </div>
       ))}
     </div>
@@ -70,7 +91,7 @@ function Heat({ days, fmt }: { days: { date: string; v: number }[]; fmt: (v: num
   return (
     <div className="s-heat">
       {cols.map((c, ci) => (
-        <div key={ci}>
+        <div key={ci} style={{ ["--c" as string]: ci }}>
           {c.map((x) => {
             const lvl = x.v === 0 ? 0 : Math.min(4, 1 + Math.floor((3.999 * x.v) / max));
             return <i key={x.date} className={`l${lvl}`} title={`${x.date}: ${x.v ? fmt(x.v) : "nothing"}`} />;
@@ -110,7 +131,7 @@ export default function StatsView({ onWrapped, onDashboard }: { onWrapped: () =>
   const valueNoun = vk === "count" ? (source === "github" ? "commits" : "videos") : "time";
 
   return (
-    <div className={`s-page ${THEMES[source]}`}>
+    <div className={`s-page ${THEMES[source]}${STATIC ? " s-static" : ""}`}>
       <header className="glass s-head">
         <h1>{TITLES[source]}</h1>
         <div className="s-sources">
@@ -130,9 +151,9 @@ export default function StatsView({ onWrapped, onDashboard }: { onWrapped: () =>
       </header>
       {err && <div className="s-err">{err}</div>}
       {d && tab && (
-        <>
+        <div key={source} className="s-body">
           <section className="s-kpis">
-            {d.kpis.map((k) => <Kpi key={k.label} {...k} label={k.label === "Listening time" || k.label === "Screen time" ? `${k.label} · ${d.label}` : k.label} />)}
+            {d.kpis.map((k, ki) => <Kpi key={`${source}-${period}-${k.label}`} idx={ki} {...k} label={k.label === "Listening time" || k.label === "Screen time" ? `${k.label} · ${d.label}` : k.label} />)}
           </section>
 
           <div className="s-grid">
@@ -168,7 +189,7 @@ export default function StatsView({ onWrapped, onDashboard }: { onWrapped: () =>
                   </thead>
                   <tbody>
                     {rows.map((r, i) => (
-                      <tr key={r.name + r.sub}>
+                      <tr key={r.name + r.sub} style={{ ["--i" as string]: i }}>
                         <td className="pos">{i + 1}</td>
                         <td>
                           <div className="nm">{r.name}</div>
@@ -209,7 +230,7 @@ export default function StatsView({ onWrapped, onDashboard }: { onWrapped: () =>
             {d.recent.length === 0 ? <div className="s-empty">Nothing yet</div> : (
               <div className="s-rail">
                 {d.recent.map((r, i) => (
-                  <div key={i} className="s-rc"><b title={r.title}>{r.title}</b><span>{r.sub || "\u00a0"}</span><em>{ago(r.ts)}</em></div>
+                  <div key={i} className="s-rc" style={{ ["--i" as string]: i }}><b title={r.title}>{r.title}</b><span>{r.sub || "\u00a0"}</span><em>{ago(r.ts)}</em></div>
                 ))}
               </div>
             )}
@@ -229,7 +250,7 @@ export default function StatsView({ onWrapped, onDashboard }: { onWrapped: () =>
           <p className="s-note">
             {d.caveats.join(" ")} Not available from this source: {d.unavailable.join(", ")}.
           </p>
-        </>
+        </div>
       )}
     </div>
   );

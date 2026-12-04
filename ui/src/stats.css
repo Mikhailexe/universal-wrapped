@@ -64,3 +64,27 @@
 .s-page.th-github  { --accent:#2ea043; --accent2:#56d364; }
 .s-page.th-github .s-heat i.l1 { background:#0e4429; } .s-page.th-github .s-heat i.l2 { background:#006d32; } .s-page.th-github .s-heat i.l3 { background:#26a641; } .s-page.th-github .s-heat i.l4 { background:#39d353; }
 .s-page.th-screen  { --accent:#4c9dff; --accent2:#9ab4d6; }
+
+/* Motion */
+@keyframes sIn { from { opacity:0; transform:translateY(16px); } to { opacity:1; transform:none; } }
+@keyframes sRow { from { opacity:0; transform:translateX(-14px); } to { opacity:1; transform:none; } }
+@keyframes sUp { from { transform:scaleY(0); } to { transform:scaleY(1); } }
+@keyframes sRight { from { transform:scaleX(0); } to { transform:scaleX(1); } }
+@keyframes sFade { from { opacity:0; transform:scale(.4); } to { opacity:1; transform:none; } }
+.s-page { animation:sIn .45s ease both; }
+.s-kpi { animation:sIn .55s cubic-bezier(.2,.8,.2,1) backwards; animation-delay:calc(var(--i,0) * 70ms); transition:transform .25s, box-shadow .25s; }
+.s-kpi:hover, .s-rc:hover { transform:translateY(-3px); }
+.s-table { animation:sIn .6s ease both .25s; }
+.s-side > .s-panel { animation:sIn .6s ease both; }
+.s-side > .s-panel:nth-child(1) { animation-delay:.3s; } .s-side > .s-panel:nth-child(2) { animation-delay:.4s; } .s-side > .s-panel:nth-child(3) { animation-delay:.5s; }
+.s-recent { animation:sIn .6s ease both .55s; } .s-other { animation:sIn .6s ease both .65s; }
+.s-table tbody tr { animation:sRow .45s ease both; animation-delay:calc(.35s + var(--i,0) * 45ms); }
+.rb i { transform-origin:left; animation:sRight .8s cubic-bezier(.2,.8,.2,1) both; animation-delay:calc(.5s + var(--i,0) * 45ms); }
+.s-barcol i { transform-origin:bottom; animation:sUp .7s cubic-bezier(.2,.8,.2,1) both; animation-delay:calc(.45s + var(--i,0) * 18ms); transition:height .5s; }
+.s-heat i { animation:sFade .4s ease both; animation-delay:calc(.6s + var(--c,0) * 22ms); }
+.s-rc { animation:sIn .5s ease backwards; animation-delay:calc(.7s + var(--i,0) * 50ms); transition:transform .25s, background .25s; }
+.s-head button { transition:background .2s, color .2s, box-shadow .2s, transform .15s; }
+.s-head button:active, .s-tabs button:active { transform:scale(.95); }
+.s-head button.on { transition:background .3s; }
+.s-page.s-static *, .s-page.s-static { animation:none !important; transition:none !important; }
+@media (prefers-reduced-motion: reduce) { .s-page, .s-page * { animation:none !important; transition:none !important; } }

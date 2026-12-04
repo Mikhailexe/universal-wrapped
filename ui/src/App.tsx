@@ -46,7 +46,7 @@ export default function App() {
   const [scope, setScope] = useState<Scope>(() => (/scope=(week|lastweek|month|year)/.exec(location.hash)?.[1] as Scope) || "week");
   const [data, setData] = useState<Recap | null>(null);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"wrapped" | "dashboard" | "stats">(() => (location.hash.includes("view=dashboard") ? "dashboard" : location.hash.includes("view=stats") ? "stats" : "wrapped"));
+  const [view, setView] = useState<"wrapped" | "dashboard" | "stats">(() => (location.hash.includes("view=dashboard") ? "dashboard" : location.hash.includes("view=wrapped") || /slide=/.test(location.hash) ? "wrapped" : "stats"));
 
   useEffect(() => {
     setErr("");
