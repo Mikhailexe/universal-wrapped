@@ -135,25 +135,21 @@ npm run build     # writes ../assets/index.html; then rebuild with cargo
 
 For live editing: run `wrapped dashboard --no-open` in one terminal and `npm run dev` in `ui/` in another (the dev server proxies `/api` to port 8787).
 
-## Desktop app (Tauri 2) - NOT TESTED
+## Desktop app (Tauri 2) - NOT TESTED after the tray change
+One app instead of PowerShell windows. It shows the dashboard (opens on Stats), runs the tracker in the background (active window every 5 s, plus Spotify songs from the Windows media session) and lives in the system tray.
+- Closing the window hides it to the tray. Tracking keeps running. Tray icon: left click opens the window; right click menu: Open, "Start with Windows" (tick box), "Quit (stops tracking)".
+- "Start with Windows" writes a per-user entry in HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run (no admin). After a Windows start the app opens hidden in the tray. Untick it to remove the entry.
+- Only one copy runs: starting it again brings the first window back.
+- Do NOT also run `wrapped track` in PowerShell while the app is open: samples would be written twice.
+- The folder with the database: see "Which database file is used" below. Autostart starts the app from Windows' own folder, so set `setx WRAPPED_DB "C:\\full\\path\\wrapped.db"` once (then reopen PowerShell), otherwise the app may pick a different wrapped.db than the one you use now.
 
-`src-tauri/` wraps the same dashboard in a native window. It is a separate Rust project, so the normal `cargo build` is unaffected. It starts the same local server inside the app and shows it in a window. The author could not build or run it (no GTK/WebKit libraries in the Linux sandbox). Only the config JSON and the dependency resolution (tauri 2) were checked.
-
-Windows steps (Node is not needed):
-
-1. Install Visual Studio Build Tools ("Desktop development with C++"). You most likely have this already because Rust builds work.
-2. WebView2 runtime: preinstalled on Windows 10/11. If the window is blank, install it from Microsoft.
-3. Install the Tauri CLI once: `cargo install tauri-cli --version "^2"`
-4. In the repo folder run:
-
-```powershell
+Build (once, in PowerShell, in the project folder):
+```
 cd src-tauri
+cargo install tauri-cli --version "^2" --locked
 cargo tauri build
 ```
-
-The app and installer end up in `src-tauri\target\release\` (and `bundle\`). To try it without installing: `cargo tauri dev`. The app reads `wrapped.db` from the folder you start it in, or the path in the `WRAPPED_DB` environment variable. Port 8787 must be free.
-
-If the Tauri build fails, `wrapped dashboard` still gives the same UI in your browser. Send the error text and I will fix it.
+Result: `src-tauri\target\release\wrapped-desktop.exe`, and installers in `src-tauri\target\release\bundle\` (msi and nsis). Run the installer once, then start "Universal Wrapped" from the Start menu. Port 8787 must be free.
 
 ## Which database file is used
 

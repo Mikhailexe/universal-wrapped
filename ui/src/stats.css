@@ -61,8 +61,8 @@
 /* Per-source themes: palette only; layout stays the same. */
 .s-page.th-spotify { --accent:#1db954; --accent2:#4ade80; }
 .s-page.th-youtube { --accent:#ff2d2d; --accent2:#ff7a7a; }
-.s-page.th-github  { --accent:#2ea043; --accent2:#56d364; }
-.s-page.th-github .s-heat i.l1 { background:#0e4429; } .s-page.th-github .s-heat i.l2 { background:#006d32; } .s-page.th-github .s-heat i.l3 { background:#26a641; } .s-page.th-github .s-heat i.l4 { background:#39d353; }
+.s-page.th-github  { --accent:#8957e5; --accent2:#b392f0; }
+.s-page.th-github .s-heat i.l1 { background:#3a2a6b; } .s-page.th-github .s-heat i.l2 { background:#5b3fa8; } .s-page.th-github .s-heat i.l3 { background:#8957e5; } .s-page.th-github .s-heat i.l4 { background:#b392f0; }
 .s-page.th-screen  { --accent:#4c9dff; --accent2:#9ab4d6; }
 
 /* Motion */

@@ -1,7 +1,6 @@
 use chrono::{Local, TimeZone};
 use clap::{Parser, Subcommand};
-use std::{thread, time::Duration};
-use wrapped::{dashboard, db, github, nowplaying, recap, report, spotify, tracker, youtube};
+use wrapped::{dashboard, db, github, recap, report, spotify, tracker, youtube};
 
 #[derive(Parser)]
 #[command(name = "wrapped", about = "Universal Wrapped, Stage 0: window tracker + GitHub connector")]
@@ -149,35 +148,10 @@ fn main() {
             println!("Tracking every {}s into {}. Press Ctrl+C to stop.", interval, db_path);
             if !no_music {
                 println!("Also recording Spotify songs (Windows media session). Use --no-music to turn off.");
-                nowplaying::init();
             }
-            let mut music = nowplaying::Session::default();
-            let mut music_err_shown = false;
-            loop {
-                let ts = Local::now().timestamp();
-                if let Some((app, title)) = tracker::foreground() {
-                    if let Err(e) = db::insert_sample(&conn, ts, &app, &title) {
-                        eprintln!("write failed: {}", e);
-                    }
-                }
-                if !no_music {
-                    match nowplaying::read_spotify() {
-                        Ok(snap) => {
-                            if let Some(w) = music.observe(ts, snap.as_ref()) {
-                                if let Err(e) = nowplaying::store(&conn, &w) {
-                                    eprintln!("music write failed: {}", e);
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            if !music_err_shown {
-                                eprintln!("Spotify media session not readable: {} (screen tracking continues)", e);
-                                music_err_shown = true;
-                            }
-                        }
-                    }
-                }
-                thread::sleep(Duration::from_secs(interval.max(1)));
+            if let Err(e) = tracker::run(&db_path, interval, !no_music, false) {
+                eprintln!("{}", e);
+                std::process::exit(1);
             }
         }
         Cmd::Top { limit, max_gap } => {

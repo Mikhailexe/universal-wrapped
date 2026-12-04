@@ -48,3 +48,47 @@ pub fn foreground() -> Option<(String, String)> {
 pub fn foreground() -> Option<(String, String)> {
     None
 }
+
+/// The tracking loop used by `wrapped track` and by the desktop app: samples the active
+/// window every `interval` seconds and, if `music`, records Spotify songs from the media session.
+/// Runs forever. `quiet` suppresses console output (the desktop app has no console).
+pub fn run(db_path: &str, interval: u64, music: bool, quiet: bool) -> Result<(), String> {
+    use crate::{db, nowplaying};
+    use chrono::Local;
+    let conn = db::open(db_path).map_err(|e| format!("cannot open database {}: {}", db_path, e))?;
+    if music {
+        nowplaying::init();
+    }
+    let mut session = nowplaying::Session::default();
+    let mut music_err_shown = false;
+    loop {
+        let ts = Local::now().timestamp();
+        if let Some((app, title)) = foreground() {
+            if let Err(e) = db::insert_sample(&conn, ts, &app, &title) {
+                if !quiet {
+                    eprintln!("write failed: {}", e);
+                }
+            }
+        }
+        if music {
+            match nowplaying::read_spotify() {
+                Ok(snap) => {
+                    if let Some(w) = session.observe(ts, snap.as_ref()) {
+                        if let Err(e) = nowplaying::store(&conn, &w) {
+                            if !quiet {
+                                eprintln!("music write failed: {}", e);
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    if !quiet && !music_err_shown {
+                        eprintln!("Spotify media session not readable: {} (screen tracking continues)", e);
+                        music_err_shown = true;
+                    }
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_secs(interval.max(1)));
+    }
+}

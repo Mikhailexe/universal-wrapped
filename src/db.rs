@@ -36,6 +36,8 @@ pub fn resolve_path(explicit: Option<&str>) -> String {
 
 pub fn open(path: &str) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
+    // The tracker and the dashboard can use the same file from two threads.
+    conn.busy_timeout(std::time::Duration::from_secs(5))?;
     init(&conn)?;
     Ok(conn)
 }

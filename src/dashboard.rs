@@ -143,6 +143,12 @@ fn handle(conn: &Connection, mut s: TcpStream) {
     let _ = s.write_all(resp.as_bytes());
 }
 
+/// Opens the database file and serves it (used by the desktop app).
+pub fn serve_path(db_path: &str, port: u16) -> Result<(), String> {
+    let conn = crate::db::open(db_path).map_err(|e| format!("cannot open database {}: {}", db_path, e))?;
+    serve(&conn, port, None)
+}
+
 pub fn serve(conn: &Connection, port: u16, max_requests: Option<usize>) -> Result<(), String> {
     let listener = TcpListener::bind(("127.0.0.1", port))
         .map_err(|e| format!("cannot listen on 127.0.0.1:{}: {}", port, e))?;

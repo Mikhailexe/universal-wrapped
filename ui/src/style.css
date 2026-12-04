@@ -10,7 +10,7 @@
 html, body, * { scrollbar-width:thin; scrollbar-color:rgba(160,185,235,.38) transparent; }
 html:has(.th-spotify), .th-spotify { scrollbar-color:rgba(29,185,84,.6) transparent; }
 html:has(.th-youtube), .th-youtube { scrollbar-color:rgba(255,45,45,.6) transparent; }
-html:has(.th-github),  .th-github  { scrollbar-color:rgba(46,160,67,.6) transparent; }
+html:has(.th-github),  .th-github  { scrollbar-color:rgba(137,87,229,.65) transparent; }
 html:has(.th-screen),  .th-screen  { scrollbar-color:rgba(76,157,255,.6) transparent; }
 /* Fallback for engines without the standard properties (old WebKit). */
 @supports not (scrollbar-color: auto) {
