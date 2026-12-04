@@ -1,7 +1,7 @@
 
-  :root { --bg:#0f1115; --card:#1a1d24; --text:#e8eaf0; --muted:#8b92a5; --accent:#7c5cff; --bar:#3b3f4f; }
+  :root { --bg:#070b16; --card:#111a2e; --text:#e8eaf0; --muted:#8b92a5; --accent:#8b5cf6; --bar:#26324a; }
   * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  body { margin:0; background:linear-gradient(135deg,#1e293b,#0f172a 40%,#070b16) fixed; background-color:var(--bg); color:var(--text); font:15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
   header { padding:24px 28px 8px; display:flex; flex-wrap:wrap; align-items:center; gap:16px; justify-content:space-between; }
   h1 { margin:0; font-size:22px; }
   .tabs button { background:var(--card); color:var(--muted); border:1px solid var(--bar); padding:7px 14px; margin-right:6px; border-radius:8px; cursor:pointer; font:inherit; }

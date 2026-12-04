@@ -45,7 +45,7 @@ export default function App() {
   const [scope, setScope] = useState<Scope>(() => (/scope=(week|lastweek|month|year)/.exec(location.hash)?.[1] as Scope) || "week");
   const [data, setData] = useState<Recap | null>(null);
   const [err, setErr] = useState("");
-  const [view, setView] = useState<"wrapped" | "dashboard">("wrapped");
+  const [view, setView] = useState<"wrapped" | "dashboard">(() => (location.hash.includes("view=dashboard") ? "dashboard" : "wrapped"));
 
   useEffect(() => {
     setErr("");
