@@ -1,7 +1,7 @@
 use chrono::{Local, TimeZone};
 use clap::{Parser, Subcommand};
 use std::{thread, time::Duration};
-use wrapped::{db, github, report, tracker};
+use wrapped::{db, github, recap, report, tracker};
 
 #[derive(Parser)]
 #[command(name = "wrapped", about = "Universal Wrapped, Stage 0: window tracker + GitHub connector")]
@@ -23,6 +23,20 @@ enum Cmd {
     /// Show the top apps by time today
     Top {
         #[arg(long, default_value_t = 10)]
+        limit: usize,
+        /// Seconds. Gaps longer than this are not counted.
+        #[arg(long, default_value_t = 30)]
+        max_gap: i64,
+    },
+    /// Recap of a week or month: screen time + GitHub activity together
+    Recap {
+        /// Previous full week instead of this week so far
+        #[arg(long)]
+        last_week: bool,
+        /// Recap a month: no value = this month so far, or a month like 2026-11
+        #[arg(long, value_name = "YYYY-MM", num_args = 0..=1, default_missing_value = "")]
+        month: Option<String>,
+        #[arg(long, default_value_t = 5)]
         limit: usize,
         /// Seconds. Gaps longer than this are not counted.
         #[arg(long, default_value_t = 30)]
@@ -116,6 +130,59 @@ fn main() {
             println!("Top apps today:");
             for (i, (app, secs)) in rows.iter().enumerate() {
                 println!("{:>2}. {:<30} {}", i + 1, app, report::fmt_duration(*secs));
+            }
+        }
+        Cmd::Recap { last_week, month, limit, max_gap } => {
+            let scope = if let Some(m) = month {
+                let parsed = if m.is_empty() {
+                    None
+                } else {
+                    let parts: Vec<&str> = m.split('-').collect();
+                    match (parts.first().and_then(|y| y.parse::<i32>().ok()), parts.get(1).and_then(|mo| mo.parse::<u32>().ok())) {
+                        (Some(y), Some(mo)) if (1..=12).contains(&mo) => Some((y, mo)),
+                        _ => {
+                            eprintln!("Bad --month value \"{}\". Use YYYY-MM, for example 2026-11.", m);
+                            std::process::exit(1);
+                        }
+                    }
+                };
+                recap::Scope::Month(parsed)
+            } else if last_week {
+                recap::Scope::LastWeek
+            } else {
+                recap::Scope::ThisWeek
+            };
+            let r = recap::recap(&conn, scope, max_gap, limit).unwrap_or_else(|e| {
+                eprintln!("query failed: {}", e);
+                std::process::exit(1);
+            });
+            println!("{}", r.label);
+            println!();
+            println!("Screen time tracked: {}", report::fmt_duration(r.tracked_secs));
+            if r.top_apps.is_empty() {
+                println!("No app data in this period. Is the tracker running? (wrapped track)");
+            } else {
+                println!("Top apps:");
+                for (i, (app, secs)) in r.top_apps.iter().enumerate() {
+                    println!("{:>2}. {:<30} {}", i + 1, app, report::fmt_duration(*secs));
+                }
+            }
+            println!();
+            if r.github_synced {
+                println!("GitHub: {}, {} ({} of them pushes)", plural(r.commits, "commit"), plural(r.events, "event"), r.pushes);
+                if !r.top_repos.is_empty() {
+                    println!("Top repos this period:");
+                    for (i, (repo, n)) in r.top_repos.iter().enumerate() {
+                        println!("{:>2}. {:<40} {}", i + 1, repo, plural(*n, "commit"));
+                    }
+                }
+                if !r.languages.is_empty() {
+                    print!("Languages (overall): ");
+                    let parts: Vec<String> = r.languages.iter().take(3).map(|(l, _)| l.clone()).collect();
+                    println!("{}", parts.join(", "));
+                }
+            } else {
+                println!("GitHub: not synced yet. Run: wrapped github sync");
             }
         }
         Cmd::Github(GithubCmd::Sync { user, lang_limit, commit_repos, days }) => {
