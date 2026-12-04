@@ -1,0 +1,48 @@
+name: windows-build
+on:
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Release tag to attach the installers to (empty = only keep as artifact)"
+        required: false
+        default: ""
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            . -> target
+            src-tauri -> target
+      - name: Tests (CLI + library)
+        run: cargo test --release
+      - name: Build CLI
+        run: cargo build --release
+      - name: Install tauri-cli
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Build desktop app and installers
+        working-directory: src-tauri
+        run: cargo tauri build
+      - name: Collect files
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item src-tauri\target\release\wrapped-desktop.exe out\UniversalWrapped.exe
+          Copy-Item target\release\wrapped.exe out\wrapped.exe
+          Get-ChildItem src-tauri\target\release\bundle -Recurse -Include *.msi,*.exe | ForEach-Object { Copy-Item $_.FullName out\ }
+          Get-ChildItem out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: universal-wrapped-windows
+          path: out/*
+      - name: Attach to release
+        if: ${{ inputs.release_tag != '' }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "${{ inputs.release_tag }}" (Get-ChildItem out | ForEach-Object { $_.FullName }) --clobber --repo "${{ github.repository }}"
