@@ -234,9 +234,10 @@ interface Props {
   setScope: (s: Scope) => void;
   tabs: [Scope, string][];
   onDashboard: () => void;
+  onStats: () => void;
 }
 
-export default function Wrapped({ data, err, scope, setScope, tabs, onDashboard }: Props) {
+export default function Wrapped({ data, err, scope, setScope, tabs, onDashboard, onStats }: Props) {
   const slides = useMemo(() => (data ? buildSlides(data) : []), [data]);
   const [i, setI] = useState(() => Number(/slide=(\d+)/.exec(location.hash)?.[1] ?? 0));
   const touchX = useRef<number | null>(null);
@@ -280,7 +281,7 @@ export default function Wrapped({ data, err, scope, setScope, tabs, onDashboard 
             <button key={s} className={s === scope ? "on" : ""} onClick={() => { setScope(s); setI(0); }}>{label}</button>
           ))}
         </div>
-        <button className="w-dash" onClick={onDashboard}>Dashboard</button>
+        <div><button className="w-dash" onClick={onStats}>Stats</button><button className="w-dash" onClick={onDashboard}>Dashboard</button></div>
       </div>
       <div className="w-zone w-left" onClick={() => go(-1)} />
       <div className="w-zone w-right" onClick={() => go(1)} />

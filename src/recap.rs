@@ -59,7 +59,7 @@ fn month_bounds(y: i32, m: u32) -> (NaiveDate, NaiveDate) {
     (start, end)
 }
 
-fn local_midnight(d: NaiveDate) -> i64 {
+pub fn local_midnight(d: NaiveDate) -> i64 {
     Local
         .from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap())
         .earliest()
@@ -67,7 +67,7 @@ fn local_midnight(d: NaiveDate) -> i64 {
         .unwrap_or(0)
 }
 
-fn rfc3339_utc(ts: i64) -> String {
+pub fn rfc3339_utc(ts: i64) -> String {
     DateTime::from_timestamp(ts, 0)
         .map(|t| t.format("%Y-%m-%dT%H:%M:%SZ").to_string())
         .unwrap_or_default()

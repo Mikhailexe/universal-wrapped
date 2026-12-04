@@ -96,6 +96,13 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
             Ok(v) => ("200 OK", "application/json; charset=utf-8", v.to_string()),
             Err(e) => ("400 Bad Request", "application/json; charset=utf-8", json!({"error": e}).to_string()),
         },
+        "/api/stats" => {
+            let period = query.split('&').find_map(|kv| kv.strip_prefix("period=")).unwrap_or("week");
+            match crate::stats::stats_json(conn, period) {
+                Ok(v) => ("200 OK", "application/json; charset=utf-8", v.to_string()),
+                Err(e) => ("400 Bad Request", "application/json; charset=utf-8", json!({"error": e}).to_string()),
+            }
+        }
         _ => ("404 Not Found", "text/plain; charset=utf-8", "not found".into()),
     }
 }
