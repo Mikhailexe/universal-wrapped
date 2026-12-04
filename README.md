@@ -120,3 +120,37 @@ cargo run --release -- dashboard
 Starts a small server on `127.0.0.1:8787` (this machine only) and opens your browser on Windows. Use `--port N` to change the port and `--no-open` to skip opening the browser. Press Ctrl+C to stop. The page shows screen time, GitHub, Spotify and YouTube, with a This week / Last week / This month switch. It reads the same SQLite database as the other commands and needs no internet.
 
 Verified on Linux: the endpoints respond, bad input gets 400, a foreign Host header gets 403, and a headless Chrome screenshot shows the page rendering. Not verified on Windows.
+
+### Dashboard source (React)
+
+The dashboard is a React + TypeScript app in `ui/`. The built result is committed as `assets/index.html` (one self-contained file) and embedded in `wrapped.exe`, so you do NOT need Node to build or run `wrapped dashboard`.
+
+To change the UI (needs Node 18+):
+
+```powershell
+cd ui
+npm install
+npm run build     # writes ../assets/index.html; then rebuild with cargo
+```
+
+For live editing: run `wrapped dashboard --no-open` in one terminal and `npm run dev` in `ui/` in another (the dev server proxies `/api` to port 8787).
+
+## Desktop app (Tauri 2) - NOT TESTED
+
+`src-tauri/` wraps the same dashboard in a native window. It is a separate Rust project, so the normal `cargo build` is unaffected. It starts the same local server inside the app and shows it in a window. The author could not build or run it (no GTK/WebKit libraries in the Linux sandbox). Only the config JSON and the dependency resolution (tauri 2) were checked.
+
+Windows steps (Node is not needed):
+
+1. Install Visual Studio Build Tools ("Desktop development with C++"). You most likely have this already because Rust builds work.
+2. WebView2 runtime: preinstalled on Windows 10/11. If the window is blank, install it from Microsoft.
+3. Install the Tauri CLI once: `cargo install tauri-cli --version "^2"`
+4. In the repo folder run:
+
+```powershell
+cd src-tauri
+cargo tauri build
+```
+
+The app and installer end up in `src-tauri\target\release\` (and `bundle\`). To try it without installing: `cargo tauri dev`. The app reads `wrapped.db` from the folder you start it in, or the path in the `WRAPPED_DB` environment variable. Port 8787 must be free.
+
+If the Tauri build fails, `wrapped dashboard` still gives the same UI in your browser. Send the error text and I will fix it.

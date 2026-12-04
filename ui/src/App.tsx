@@ -1,0 +1,95 @@
+import { useEffect, useState } from "react";
+import type { Item, Recap, Scope } from "./types";
+
+function fmtDur(s: number): string {
+  s = Math.round(s);
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+  if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
+  if (m > 0) return `${m}m ${String(sec).padStart(2, "0")}s`;
+  return `${sec}s`;
+}
+const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+
+function Rows({ items, fmt }: { items: Item[]; fmt: (v: number) => string }) {
+  if (!items.length) return <div className="empty">Nothing yet</div>;
+  const max = Math.max(...items.map((i) => i.value)) || 1;
+  return (
+    <div>
+      {items.map((it) => (
+        <div className="row" key={it.name}>
+          <div className="top">
+            <span className="name">{it.name}</span>
+            <span className="val">{fmt(it.value)}</span>
+          </div>
+          <div className="bar"><i style={{ width: `${Math.max(3, Math.round((100 * it.value) / max))}%` }} /></div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function Card({ title, big, children }: { title: string; big: string; children: React.ReactNode }) {
+  return (
+    <section className="card">
+      <h2>{title}</h2>
+      <div className="big">{big}</div>
+      {children}
+    </section>
+  );
+}
+
+const TABS: [Scope, string][] = [["week", "This week"], ["lastweek", "Last week"], ["month", "This month"]];
+
+export default function App() {
+  const [scope, setScope] = useState<Scope>("week");
+  const [data, setData] = useState<Recap | null>(null);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    setErr("");
+    fetch(`/api/recap?scope=${scope}`)
+      .then((r) => r.json())
+      .then((d) => { if (d.error) throw new Error(d.error); setData(d as Recap); })
+      .catch((e: Error) => setErr(`Could not load: ${e.message}`));
+  }, [scope]);
+
+  return (
+    <>
+      <header>
+        <h1>Universal Wrapped</h1>
+        <div className="tabs">
+          {TABS.map(([s, label]) => (
+            <button key={s} className={s === scope ? "on" : ""} onClick={() => setScope(s)}>{label}</button>
+          ))}
+        </div>
+      </header>
+      <div id="label">{data?.label}</div>
+      {err && <div id="err">{err}</div>}
+      {data && (
+        <main>
+          <Card title="Screen time" big={fmtDur(data.screen.seconds)}>
+            <Rows items={data.screen.top_apps} fmt={fmtDur} />
+          </Card>
+          <Card title="GitHub" big={data.github.synced ? plural(data.github.commits, "commit") : "-"}>
+            {data.github.synced ? (
+              <>
+                <Rows items={data.github.top_repos} fmt={(v) => plural(v, "commit")} />
+                {data.github.languages.length > 0 && (
+                  <div className="empty langs">Languages: {data.github.languages.slice(0, 3).map((l) => l.name).join(", ")}</div>
+                )}
+              </>
+            ) : (
+              <div className="empty">Not synced. Run: wrapped github sync</div>
+            )}
+          </Card>
+          <Card title="Spotify" big={fmtDur(data.spotify.ms / 1000)}>
+            <Rows items={data.spotify.top_artists} fmt={(v) => fmtDur(v / 1000)} />
+          </Card>
+          <Card title="YouTube" big={plural(data.youtube.videos, "video")}>
+            <Rows items={data.youtube.top_channels} fmt={(v) => plural(v, "video")} />
+          </Card>
+        </main>
+      )}
+    </>
+  );
+}

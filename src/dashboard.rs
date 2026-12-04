@@ -1,6 +1,6 @@
 //! Local dashboard: a tiny HTTP server bound to 127.0.0.1 only.
 //!
-//! GET /                 the page (static HTML, assets/dashboard.html)
+//! GET /                 the page (static HTML, assets/index.html)
 //! GET /api/recap?scope=week|lastweek|month[&month=YYYY-MM]   JSON recap
 //!
 //! No external network access, no auth: it only listens on localhost.
@@ -12,7 +12,7 @@ use std::net::{TcpListener, TcpStream};
 
 use crate::recap::{self, Scope};
 
-const PAGE: &str = include_str!("../assets/dashboard.html");
+const PAGE: &str = include_str!("../assets/index.html");
 
 pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value, String> {
     let r = recap::recap(conn, scope, 30, limit).map_err(|e| e.to_string())?;
