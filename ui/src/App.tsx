@@ -61,7 +61,7 @@ export default function App() {
 
   return (
     <>
-      <header>
+      <header className="glass">
         <h1>Universal Wrapped</h1>
         <div className="tabs">
           <button className="wrapped-btn" onClick={() => setView("wrapped")}>Wrapped</button>
