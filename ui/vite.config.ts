@@ -7,6 +7,6 @@ import { viteSingleFile } from "vite-plugin-singlefile";
 // `wrapped dashboard --no-open` on port 8787.
 export default defineConfig({
   plugins: [react(), viteSingleFile()],
-  build: { outDir: "../assets", emptyOutDir: false, rollupOptions: { input: "index.html" } },
+  build: { assetsInlineLimit: 100000000, outDir: "../assets", emptyOutDir: false, rollupOptions: { input: "index.html" } },
   server: { proxy: { "/api": "http://127.0.0.1:8787" } },
 });
