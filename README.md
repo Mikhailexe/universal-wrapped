@@ -1,7 +1,7 @@
-# Universal Wrapped - Stage 0
+# Universal Wrapped
 
 Records which app is in front, every 5 seconds, into a SQLite file.
-Then shows your top apps today.
+Imports your GitHub activity into the same file. Then shows you the numbers.
 
 ## Install once (Windows)
 1. Install Rust from https://rustup.rs (choose the default options).
@@ -25,6 +25,50 @@ In a second PowerShell window, in the same folder:
 
 Options: `track --interval 10`, `top --limit 5`, `--db other.db`.
 The data is in `wrapped.db` in the folder where you run it. Always run from the same folder.
+
+## GitHub connector
+Import your GitHub activity into the same `wrapped.db`, then summarize it.
+
+### Sync
+
+    .\target\release\wrapped.exe github sync
+
+With a token you get your private repos and a much higher request limit.
+The token is read from the GITHUB_TOKEN environment variable only. It is
+never stored or written anywhere by the app. In PowerShell (one time per
+session, before the sync):
+
+    $env:GITHUB_TOKEN = "ghp_your_token_here"
+    .\target\release\wrapped.exe github sync
+
+Without a token, public data only:
+
+    .\target\release\wrapped.exe github sync --user Mikhailexe
+
+### Summary
+
+    .\target\release\wrapped.exe github summary
+    .\target\release\wrapped.exe github summary --weeks 8 --limit 5
+
+### What gets imported
+- Repos you own. Forks are listed but skipped for languages and commits
+  (their data mirrors the upstream repo).
+- Language bytes per repo (30 most recently pushed repos; `--lang-limit` to change).
+- Your commits per repo (author = your GitHub username, last 365 days,
+  30 most recently pushed repos; `--commit-repos` and `--days` to change).
+  Commits whose email is not linked to your GitHub account are missed.
+- Activity events (pushes, pull requests, issues): GitHub only serves the
+  last ~90 days, at most 300 events.
+
+### API limits (from GitHub docs, checked Dec 2026)
+- Without a token: 60 requests/hour, shared per IP address.
+- With a personal access token: 5,000 requests/hour.
+- One sync costs about 2 + 2 x (repos scanned) requests: languages and
+  commits are one request per repo. With the default 30 repos that is ~65
+  requests, fine with a token but just over the free hourly limit without
+  one. Without a token, lower the limits: `--lang-limit 10 --commit-repos 10`.
+- If you hit the limit, the app tells you when it resets.
+Source: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-rest-api
 
 ## Test
     cargo test
