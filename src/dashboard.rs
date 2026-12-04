@@ -1,0 +1,176 @@
+//! Local dashboard: a tiny HTTP server bound to 127.0.0.1 only.
+//!
+//! GET /                 the page (static HTML, assets/dashboard.html)
+//! GET /api/recap?scope=week|lastweek|month[&month=YYYY-MM]   JSON recap
+//!
+//! No external network access, no auth: it only listens on localhost.
+
+use rusqlite::Connection;
+use serde_json::{json, Value};
+use std::io::{Read, Write};
+use std::net::{TcpListener, TcpStream};
+
+use crate::recap::{self, Scope};
+
+const PAGE: &str = include_str!("../assets/dashboard.html");
+
+pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value, String> {
+    let r = recap::recap(conn, scope, 30, limit).map_err(|e| e.to_string())?;
+    let pairs = |v: &Vec<(String, i64)>| -> Vec<Value> {
+        v.iter().map(|(k, n)| json!({"name": k, "value": n})).collect()
+    };
+    Ok(json!({
+        "label": r.label,
+        "screen": { "seconds": r.tracked_secs, "top_apps": pairs(&r.top_apps) },
+        "github": {
+            "synced": r.github_synced,
+            "commits": r.commits,
+            "events": r.events,
+            "pushes": r.pushes,
+            "top_repos": pairs(&r.top_repos),
+            "languages": pairs(&r.languages),
+        },
+        "spotify": { "plays": r.sp_plays, "ms": r.sp_ms, "top_artists": pairs(&r.sp_top_artists) },
+        "youtube": { "videos": r.yt_videos, "top_channels": pairs(&r.yt_top_channels) },
+    }))
+}
+
+fn parse_scope(query: &str) -> Result<Scope, String> {
+    let mut scope = "week".to_string();
+    let mut month = String::new();
+    for kv in query.split('&') {
+        if let Some((k, v)) = kv.split_once('=') {
+            match k {
+                "scope" => scope = v.to_string(),
+                "month" => month = v.to_string(),
+                _ => {}
+            }
+        }
+    }
+    match scope.as_str() {
+        "week" => Ok(Scope::ThisWeek),
+        "lastweek" => Ok(Scope::LastWeek),
+        "month" => {
+            if month.is_empty() {
+                return Ok(Scope::Month(None));
+            }
+            let parts: Vec<&str> = month.split('-').collect();
+            match (
+                parts.first().and_then(|y| y.parse::<i32>().ok()),
+                parts.get(1).and_then(|m| m.parse::<u32>().ok()),
+            ) {
+                (Some(y), Some(m)) if parts.len() == 2 && (1..=12).contains(&m) && (1970..=2200).contains(&y) => {
+                    Ok(Scope::Month(Some((y, m))))
+                }
+                _ => Err("bad month, use YYYY-MM".to_string()),
+            }
+        }
+        _ => Err("bad scope, use week, lastweek or month".to_string()),
+    }
+}
+
+/// Returns (status line, content type, body).
+pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'static str, String) {
+    if method != "GET" {
+        return ("405 Method Not Allowed", "text/plain; charset=utf-8", "GET only".into());
+    }
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    match path {
+        "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
+        "/api/recap" => match parse_scope(query).and_then(|s| recap_json(conn, s, 8)) {
+            Ok(v) => ("200 OK", "application/json; charset=utf-8", v.to_string()),
+            Err(e) => ("400 Bad Request", "application/json; charset=utf-8", json!({"error": e}).to_string()),
+        },
+        _ => ("404 Not Found", "text/plain; charset=utf-8", "not found".into()),
+    }
+}
+
+fn handle(conn: &Connection, mut s: TcpStream) {
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+    let mut buf = [0u8; 4096];
+    let n = match s.read(&mut buf) {
+        Ok(n) if n > 0 => n,
+        _ => return,
+    };
+    let req = String::from_utf8_lossy(&buf[..n]);
+    let line = req.lines().next().unwrap_or("");
+    let mut it = line.split_whitespace();
+    let (method, target) = (it.next().unwrap_or(""), it.next().unwrap_or("/"));
+    // Reject requests whose Host is not localhost (DNS rebinding protection).
+    let host_ok = req
+        .lines()
+        .find_map(|l| l.strip_prefix("Host:").or_else(|| l.strip_prefix("host:")))
+        .map(|h| {
+            let h = h.trim();
+            h.starts_with("127.0.0.1") || h.starts_with("localhost")
+        })
+        .unwrap_or(false);
+    let (status, ctype, body) = if host_ok {
+        route(conn, method, target)
+    } else {
+        ("403 Forbidden", "text/plain; charset=utf-8", "bad host".to_string())
+    };
+    let resp = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{}",
+        status,
+        ctype,
+        body.len(),
+        body
+    );
+    let _ = s.write_all(resp.as_bytes());
+}
+
+pub fn serve(conn: &Connection, port: u16, max_requests: Option<usize>) -> Result<(), String> {
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{}: {}", port, e))?;
+    let addr = listener.local_addr().map_err(|e| e.to_string())?;
+    println!("Dashboard: http://{}  (Ctrl+C to stop)", addr);
+    let mut served = 0usize;
+    for stream in listener.incoming().flatten() {
+        handle(conn, stream);
+        served += 1;
+        if max_requests.map_or(false, |m| served >= m) {
+            break;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    fn mem() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        db::init(&c).unwrap();
+        c
+    }
+
+    #[test]
+    fn scope_parsing() {
+        assert!(matches!(parse_scope("scope=week"), Ok(Scope::ThisWeek)));
+        assert!(matches!(parse_scope("scope=lastweek"), Ok(Scope::LastWeek)));
+        assert!(matches!(parse_scope("scope=month&month=2026-11"), Ok(Scope::Month(Some((2026, 11))))));
+        assert!(parse_scope("scope=month&month=2026-13").is_err());
+        assert!(parse_scope("scope=nope").is_err());
+        assert!(matches!(parse_scope(""), Ok(Scope::ThisWeek)));
+    }
+
+    #[test]
+    fn routes() {
+        let c = mem();
+        let (s, t, b) = route(&c, "GET", "/");
+        assert_eq!(s, "200 OK");
+        assert!(t.starts_with("text/html"));
+        assert!(b.contains("<html"));
+        let (s, _, b) = route(&c, "GET", "/api/recap?scope=week");
+        assert_eq!(s, "200 OK");
+        let v: Value = serde_json::from_str(&b).unwrap();
+        assert_eq!(v["screen"]["seconds"], 0);
+        assert_eq!(v["github"]["synced"], false);
+        assert_eq!(route(&c, "GET", "/api/recap?scope=zzz").0, "400 Bad Request");
+        assert_eq!(route(&c, "GET", "/nope").0, "404 Not Found");
+        assert_eq!(route(&c, "POST", "/").0, "405 Method Not Allowed");
+    }
+}

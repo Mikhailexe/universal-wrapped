@@ -110,3 +110,13 @@ Both file shapes (Streaming_History_Audio_*.json and StreamingHistory*.json) are
 The sample files in tests/fixtures are approximations, not real exports.
 
 `wrapped recap` now includes Spotify and YouTube for the period too.
+
+## Dashboard
+
+```powershell
+cargo run --release -- dashboard
+```
+
+Starts a small server on `127.0.0.1:8787` (this machine only) and opens your browser on Windows. Use `--port N` to change the port and `--no-open` to skip opening the browser. Press Ctrl+C to stop. The page shows screen time, GitHub, Spotify and YouTube, with a This week / Last week / This month switch. It reads the same SQLite database as the other commands and needs no internet.
+
+Verified on Linux: the endpoints respond, bad input gets 400, a foreign Host header gets 403, and a headless Chrome screenshot shows the page rendering. Not verified on Windows.

@@ -1,7 +1,7 @@
 use chrono::{Local, TimeZone};
 use clap::{Parser, Subcommand};
 use std::{thread, time::Duration};
-use wrapped::{db, github, recap, report, spotify, tracker, youtube};
+use wrapped::{dashboard, db, github, recap, report, spotify, tracker, youtube};
 
 #[derive(Parser)]
 #[command(name = "wrapped", about = "Universal Wrapped, Stage 0: window tracker + GitHub connector")]
@@ -51,6 +51,14 @@ enum Cmd {
     /// Spotify listening history from the privacy-data export
     #[command(subcommand)]
     Spotify(SpotifyCmd),
+    /// Open the local dashboard in your browser (served on 127.0.0.1 only)
+    Dashboard {
+        #[arg(long, default_value_t = 8787)]
+        port: u16,
+        /// Do not open the browser automatically
+        #[arg(long)]
+        no_open: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -235,6 +243,16 @@ fn main() {
                 }
             } else {
                 println!("YouTube: nothing in this period (import with: wrapped youtube import <path>)");
+            }
+        }
+        Cmd::Dashboard { port, no_open } => {
+            if !no_open && cfg!(windows) {
+                let url = format!("http://127.0.0.1:{}", port);
+                let _ = std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn();
+            }
+            if let Err(e) = dashboard::serve(&conn, port, None) {
+                eprintln!("{}", e);
+                std::process::exit(1);
             }
         }
         Cmd::Spotify(SpotifyCmd::Import { path }) => match spotify::import_path(&conn, &path) {

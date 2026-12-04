@@ -1,3 +1,4 @@
+pub mod dashboard;
 pub mod db;
 pub mod github;
 pub mod recap;
