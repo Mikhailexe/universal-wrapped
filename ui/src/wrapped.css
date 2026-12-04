@@ -19,7 +19,7 @@
   box-shadow:0 20px 60px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.28), inset 0 -1px 0 rgba(255,255,255,.05); }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .w-slide { background:linear-gradient(150deg,rgba(255,255,255,.14),rgba(255,255,255,.04));
-    -webkit-backdrop-filter:blur(30px) saturate(170%); backdrop-filter:blur(30px) saturate(170%); }
+  }
 }
 .w-kicker { font-size:12.5px; letter-spacing:.2em; text-transform:uppercase; font-weight:600; margin:0 0 10px; color:#6cc4ff; }
 .w-title { font-size:clamp(38px,7vw,72px); line-height:1.04; margin:0 0 14px; font-weight:700; letter-spacing:-.03em; overflow-wrap:anywhere; }

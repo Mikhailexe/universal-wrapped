@@ -6,6 +6,7 @@
 }
 * { box-sizing: border-box; }
 :root { color-scheme: dark; }
+html { background:#070c1a; }
 /* Dark, thin, rounded scrollbars everywhere; tinted per stats page. */
 html, body, * { scrollbar-width:thin; scrollbar-color:rgba(160,185,235,.38) transparent; }
 html:has(.th-spotify), .th-spotify { scrollbar-color:rgba(29,185,84,.6) transparent; }
@@ -27,14 +28,14 @@ body { margin:0; min-height:100vh; color:var(--text);
     radial-gradient(700px 420px at 12% -5%, rgba(26,152,255,.35), transparent 70%),
     radial-gradient(600px 400px at 95% 8%, rgba(0,209,255,.18), transparent 70%),
     radial-gradient(800px 500px at 70% 110%, rgba(99,102,241,.25), transparent 70%),
-    linear-gradient(160deg,#0d1730,#070c1a 60%); background-attachment:fixed; }
+    linear-gradient(160deg,#0d1730,#070c1a 60%); background-repeat:no-repeat; background-color:#070c1a; min-height:100vh; }
 
 /* Liquid glass panel. The solid background is the fallback when backdrop-filter is missing. */
 .glass { background:var(--glass-solid); border:1px solid var(--glass-border); border-radius:22px;
   box-shadow:0 10px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.22), inset 0 -1px 0 rgba(255,255,255,.04); }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .glass { background:linear-gradient(145deg,rgba(255,255,255,.12),rgba(255,255,255,.04));
-    -webkit-backdrop-filter:blur(26px) saturate(170%); backdrop-filter:blur(26px) saturate(170%); }
+  .glass { background:linear-gradient(145deg,rgba(40,56,98,.88),rgba(20,30,58,.9));
+  }
 }
 
 header { margin:18px 28px 6px; padding:12px 18px; display:flex; flex-wrap:wrap; align-items:center; gap:16px; justify-content:space-between; }
@@ -49,8 +50,8 @@ main { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); 
 .card { padding:20px; background:var(--glass-solid); border:1px solid var(--glass-border); border-radius:22px;
   box-shadow:0 10px 40px rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.22); }
 @supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .card { background:linear-gradient(145deg,rgba(255,255,255,.11),rgba(255,255,255,.035));
-    -webkit-backdrop-filter:blur(26px) saturate(170%); backdrop-filter:blur(26px) saturate(170%); }
+  .card { background:linear-gradient(145deg,rgba(40,56,98,.88),rgba(20,30,58,.9));
+  }
 }
 .card h2 { margin:0 0 4px; font-size:12px; text-transform:uppercase; letter-spacing:.14em; color:var(--accent2); font-weight:600; }
 .big { font-size:38px; font-weight:600; margin:2px 0 14px; letter-spacing:-.035em; font-variant-numeric:tabular-nums; }
