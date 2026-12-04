@@ -52,6 +52,11 @@ impl Client {
         Client { token }
     }
 
+    /// A client with a token typed in the app (kept in memory for this sync only).
+    pub fn with_token(token: Option<String>) -> Self {
+        Client { token }
+    }
+
     pub fn has_token(&self) -> bool {
         self.token.is_some()
     }

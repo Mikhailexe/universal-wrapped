@@ -2,6 +2,7 @@ pub mod autostart;
 pub mod dashboard;
 pub mod db;
 pub mod github;
+pub mod ingest;
 pub mod nowplaying;
 pub mod recap;
 pub mod report;

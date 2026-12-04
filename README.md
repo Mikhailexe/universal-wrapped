@@ -175,3 +175,7 @@ NOT TESTED on a real Windows PC: the Windows part type-checks against the Window
 
 ## Start view and motion
 The app now opens on Stats (Wrapped is one click away; `#view=wrapped` in the address opens it directly). Stats has count-up numbers, staggered cards and rows, growing bars, a fading heatmap and hover lift. Wrapped slides slide in from the direction you move. Everything is off when Windows "Animation effects" / reduced motion is on (prefers-reduced-motion).
+
+## Data page (no command line)
+
+In the desktop app, Stats > "Add data" opens the Data page: pick your Spotify export ZIP, a YouTube Takeout file (ZIP/JSON/HTML), sync GitHub by username (an optional token is used for that sync only and is never saved), or merge an older `wrapped.db`. Files are chosen with a file picker; drag-and-drop is not supported. The desktop app uses `wrapped.db` next to the exe if one exists, otherwise `%APPDATA%\UniversalWrapped\wrapped.db`, so `WRAPPED_DB` is not needed.

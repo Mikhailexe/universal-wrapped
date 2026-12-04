@@ -108,31 +108,7 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
     }
 }
 
-fn handle(conn: &Connection, mut s: TcpStream) {
-    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-    let mut buf = [0u8; 4096];
-    let n = match s.read(&mut buf) {
-        Ok(n) if n > 0 => n,
-        _ => return,
-    };
-    let req = String::from_utf8_lossy(&buf[..n]);
-    let line = req.lines().next().unwrap_or("");
-    let mut it = line.split_whitespace();
-    let (method, target) = (it.next().unwrap_or(""), it.next().unwrap_or("/"));
-    // Reject requests whose Host is not localhost (DNS rebinding protection).
-    let host_ok = req
-        .lines()
-        .find_map(|l| l.strip_prefix("Host:").or_else(|| l.strip_prefix("host:")))
-        .map(|h| {
-            let h = h.trim();
-            h.starts_with("127.0.0.1") || h.starts_with("localhost")
-        })
-        .unwrap_or(false);
-    let (status, ctype, body) = if host_ok {
-        route(conn, method, target)
-    } else {
-        ("403 Forbidden", "text/plain; charset=utf-8", "bad host".to_string())
-    };
+fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &str) {
     let resp = format!(
         "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{}",
         status,
@@ -141,6 +117,93 @@ fn handle(conn: &Connection, mut s: TcpStream) {
         body
     );
     let _ = s.write_all(resp.as_bytes());
+}
+
+const MAX_UPLOAD: u64 = 2_000_000_000;
+
+fn find(h: &[u8], needle: &[u8]) -> Option<usize> {
+    h.windows(needle.len()).position(|w| w == needle)
+}
+
+fn handle(conn: &Connection, mut s: TcpStream) {
+    let _ = s.set_read_timeout(Some(std::time::Duration::from_secs(30)));
+    let mut head: Vec<u8> = Vec::new();
+    let mut buf = [0u8; 16384];
+    let end = loop {
+        let n = match s.read(&mut buf) {
+            Ok(n) if n > 0 => n,
+            _ => return,
+        };
+        head.extend_from_slice(&buf[..n]);
+        if let Some(p) = find(&head, b"\r\n\r\n") {
+            break p;
+        }
+        if head.len() > 65536 {
+            return;
+        }
+    };
+    let req = String::from_utf8_lossy(&head[..end]).to_string();
+    let line = req.lines().next().unwrap_or("");
+    let mut it = line.split_whitespace();
+    let (method, target) = (it.next().unwrap_or(""), it.next().unwrap_or("/"));
+    let header = |name: &str| -> Option<String> {
+        req.lines().find_map(|l| {
+            let (k, v) = l.split_once(':')?;
+            if k.trim().eq_ignore_ascii_case(name) { Some(v.trim().to_string()) } else { None }
+        })
+    };
+    // Reject requests whose Host is not localhost (DNS rebinding protection).
+    let host_ok = header("host").map(|h| h.starts_with("127.0.0.1") || h.starts_with("localhost")).unwrap_or(false);
+    if !host_ok {
+        return respond(&mut s, "403 Forbidden", "text/plain; charset=utf-8", "bad host");
+    }
+    if method == "POST" {
+        // A custom header makes browsers run a CORS preflight, which this server never answers,
+        // so web pages from other sites cannot post here.
+        if header("x-wrapped").as_deref() != Some("1") {
+            return respond(&mut s, "403 Forbidden", "text/plain; charset=utf-8", "missing header");
+        }
+        let len: u64 = header("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
+        if len > MAX_UPLOAD {
+            return respond(&mut s, "413 Payload Too Large", "application/json; charset=utf-8", &json!({"ok": false, "error": "File too large (limit 2 GB)."}).to_string());
+        }
+        let tmp = std::env::temp_dir().join(format!(
+            "wrapped-upload-{}-{}.bin",
+            std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
+        ));
+        let saved = (|| -> std::io::Result<()> {
+            let mut f = std::fs::File::create(&tmp)?;
+            let leftover = &head[end + 4..];
+            let take = leftover.len().min(len as usize);
+            f.write_all(&leftover[..take])?;
+            let mut got = take as u64;
+            while got < len {
+                let n = s.read(&mut buf)?;
+                if n == 0 {
+                    return Err(std::io::Error::new(std::io::ErrorKind::UnexpectedEof, "upload ended early"));
+                }
+                let n = n.min((len - got) as usize);
+                f.write_all(&buf[..n])?;
+                got += n as u64;
+            }
+            Ok(())
+        })();
+        if let Err(e) = saved {
+            let _ = std::fs::remove_file(&tmp);
+            return respond(&mut s, "400 Bad Request", "application/json; charset=utf-8", &json!({"ok": false, "error": format!("Upload failed: {}", e)}).to_string());
+        }
+        let path = target.split('?').next().unwrap_or("");
+        let out = match path {
+            "/api/import" => crate::ingest::import_upload(conn, target, &tmp),
+            "/api/github" => crate::ingest::github_sync(conn, &tmp),
+            _ => json!({"ok": false, "error": "not found"}),
+        };
+        let _ = std::fs::remove_file(&tmp);
+        return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
+    }
+    let (status, ctype, body) = route(conn, method, target);
+    respond(&mut s, status, ctype, &body);
 }
 
 /// Opens the database file and serves it (used by the desktop app).

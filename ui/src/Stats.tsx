@@ -104,7 +104,7 @@ function Heat({ days, fmt }: { days: { date: string; v: number }[]; fmt: (v: num
 
 const hashGet = (re: RegExp) => re.exec(location.hash)?.[1];
 
-export default function StatsView({ onWrapped, onDashboard }: { onWrapped: () => void; onDashboard: () => void }) {
+export default function StatsView({ onWrapped, onDashboard, onData }: { onWrapped: () => void; onDashboard: () => void; onData: () => void }) {
   const [source, setSource] = useState<Source>(() => (hashGet(/source=(spotify|youtube|github|screen)/) as Source) || "spotify");
   const [period, setPeriod] = useState<Period>(() => (hashGet(/period=(\w+)/) as Period) || "week");
   const [d, setD] = useState<Stats | null>(null);
@@ -142,6 +142,7 @@ export default function StatsView({ onWrapped, onDashboard }: { onWrapped: () =>
         <div className="s-nav">
           <button onClick={onWrapped}>Wrapped</button>
           <button onClick={onDashboard}>Dashboard</button>
+          <button onClick={onData}>Add data</button>
         </div>
         <div className="s-periods">
           {PERIODS.map(([p, l]) => (

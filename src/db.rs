@@ -5,16 +5,39 @@ use rusqlite::{params, Connection};
 /// executable (e.g. src-tauri/target/release/ -> project folder), else
 /// ./wrapped.db (created on first use).
 pub fn resolve_path(explicit: Option<&str>) -> String {
+    find_existing(explicit).unwrap_or_else(|| "wrapped.db".to_string())
+}
+
+/// For the desktop app: like `resolve_path`, but when no database is found the app uses its own
+/// file in the user's data folder (%APPDATA%\UniversalWrapped\wrapped.db on Windows), so nothing
+/// has to be configured.
+pub fn resolve_path_desktop() -> String {
+    if let Some(p) = find_existing(None) {
+        return p;
+    }
+    let base = std::env::var("APPDATA")
+        .or_else(|_| std::env::var("XDG_DATA_HOME"))
+        .or_else(|_| std::env::var("HOME").map(|h| format!("{}/.local/share", h)));
+    if let Ok(b) = base {
+        let dir = std::path::Path::new(&b).join("UniversalWrapped");
+        if std::fs::create_dir_all(&dir).is_ok() {
+            return dir.join("wrapped.db").to_string_lossy().to_string();
+        }
+    }
+    "wrapped.db".to_string()
+}
+
+fn find_existing(explicit: Option<&str>) -> Option<String> {
     if let Some(p) = explicit {
-        return p.to_string();
+        return Some(p.to_string());
     }
     if let Ok(p) = std::env::var("WRAPPED_DB") {
         if !p.trim().is_empty() {
-            return p;
+            return Some(p);
         }
     }
     if std::path::Path::new("wrapped.db").exists() {
-        return "wrapped.db".to_string();
+        return Some("wrapped.db".to_string());
     }
     if let Ok(exe) = std::env::current_exe() {
         let mut dir = exe.parent().map(|d| d.to_path_buf());
@@ -23,7 +46,7 @@ pub fn resolve_path(explicit: Option<&str>) -> String {
                 Some(d) => {
                     let cand = d.join("wrapped.db");
                     if cand.exists() {
-                        return cand.to_string_lossy().to_string();
+                        return Some(cand.to_string_lossy().to_string());
                     }
                     dir = d.parent().map(|x| x.to_path_buf());
                 }
@@ -31,7 +54,7 @@ pub fn resolve_path(explicit: Option<&str>) -> String {
             }
         }
     }
-    "wrapped.db".to_string()
+    None
 }
 
 pub fn open(path: &str) -> rusqlite::Result<Connection> {

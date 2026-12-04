@@ -36,7 +36,7 @@ fn main() {
     };
     let minimized = std::env::args().any(|a| a == "--minimized");
 
-    let db_path = wrapped::db::resolve_path(None);
+    let db_path = wrapped::db::resolve_path_desktop();
 
     // Dashboard server.
     let p = db_path.clone();
