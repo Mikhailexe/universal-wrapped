@@ -1,11 +1,15 @@
 import { useEffect, useState } from "react";
-import type { Period, RankRow, Stats } from "./types";
+import type { Period, RankRow, Source, Stats, Tab } from "./types";
 import "./stats.css";
 
 const PERIODS: [Period, string][] = [
   ["today", "Today"], ["week", "This week"], ["month", "This month"], ["lastmonth", "Last month"],
   ["4weeks", "Last 4 weeks"], ["6months", "Last 6 months"], ["year", "This year"], ["all", "All time"],
 ];
+const SOURCES: [Source, string][] = [["spotify", "Spotify"], ["youtube", "YouTube"], ["github", "GitHub"], ["screen", "Screen time"]];
+const TITLES: Record<Source, string> = { spotify: "Listening Stats", youtube: "Watch Stats", github: "Contribution Stats", screen: "Screen Time Stats" };
+const THEMES: Record<Source, string> = { spotify: "th-spotify", youtube: "th-youtube", github: "th-github", screen: "th-screen" };
+
 const fmtN = (n: number) => Math.round(n).toLocaleString("en-US");
 function dur(ms: number): { big: string; small: string } {
   const m = Math.round(ms / 60000), h = Math.floor(m / 60);
@@ -13,6 +17,16 @@ function dur(ms: number): { big: string; small: string } {
 }
 const durText = (ms: number) => { const d = dur(ms); return `${d.big}${d.small}`; };
 const hourLabel = (h: number) => (h === 0 ? "12 am" : h < 12 ? `${h} am` : h === 12 ? "12 pm" : `${h - 12} pm`);
+const bytes = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b >= 1e3 ? `${(b / 1e3).toFixed(1)} KB` : `${b} B`);
+function fmtWeight(kind: Tab["weight_kind"], v: number): string {
+  if (kind === "ms") return durText(v);
+  if (kind === "secs") return durText(v * 1000);
+  if (kind === "bytes") return bytes(v);
+  return "";
+}
+function fmtValue(kind: Stats["value_kind"], v: number): string {
+  return kind === "ms" ? durText(v) : kind === "secs" ? durText(v * 1000) : `${fmtN(v)}`;
+}
 function ago(ts: number): string {
   const s = Math.max(0, Date.now() / 1000 - ts);
   if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
@@ -20,9 +34,13 @@ function ago(ts: number): string {
   return `${Math.round(s / 86400)} d ago`;
 }
 
-type Tab = "tracks" | "artists" | "albums";
-
-function Kpi({ label, big, small, note }: { label: string; big: string; small?: string; note?: string }) {
+function Kpi({ label, value, kind, note }: Stats["kpis"][number]) {
+  let big = "-", small = "";
+  if (value !== null) {
+    if (kind === "ms") { const d = dur(value); big = d.big; small = d.small; }
+    else if (kind === "hour") big = hourLabel(value);
+    else { big = fmtN(value); small = kind === "days" ? " days" : ""; }
+  }
   return (
     <div className="s-kpi glass">
       <div className="s-kl">{label}</div>
@@ -32,86 +50,122 @@ function Kpi({ label, big, small, note }: { label: string; big: string; small?: 
   );
 }
 
-function Bars({ values, labels, accent }: { values: number[]; labels: string[]; accent: number | null }) {
+function Bars({ values, labels, accent, fmt }: { values: number[]; labels: string[]; accent: number | null; fmt: (v: number) => string }) {
   const max = Math.max(...values, 1);
   return (
-    <div>
-      <div className="s-bars">
-        {values.map((v, i) => (
-          <div key={i} className="s-barcol" title={`${labels[i]}: ${durText(v)}`}>
-            <i className={i === accent ? "hot" : ""} style={{ height: `${Math.max(v > 0 ? 4 : 1, (100 * v) / max)}%` }} />
-          </div>
-        ))}
-      </div>
+    <div className="s-bars">
+      {values.map((v, i) => (
+        <div key={i} className="s-barcol" title={`${labels[i]}: ${fmt(v)}`}>
+          <i className={i === accent ? "hot" : ""} style={{ height: `${Math.max(v > 0 ? 4 : 1, (100 * v) / max)}%` }} />
+        </div>
+      ))}
     </div>
   );
 }
 
+function Heat({ days, fmt }: { days: { date: string; v: number }[]; fmt: (v: number) => string }) {
+  const max = Math.max(...days.map((x) => x.v), 1);
+  const cols: typeof days[] = [];
+  for (let i = 0; i < days.length; i += 7) cols.push(days.slice(i, i + 7));
+  return (
+    <div className="s-heat">
+      {cols.map((c, ci) => (
+        <div key={ci}>
+          {c.map((x) => {
+            const lvl = x.v === 0 ? 0 : Math.min(4, 1 + Math.floor((3.999 * x.v) / max));
+            return <i key={x.date} className={`l${lvl}`} title={`${x.date}: ${x.v ? fmt(x.v) : "nothing"}`} />;
+          })}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const hashGet = (re: RegExp) => re.exec(location.hash)?.[1];
+
 export default function StatsView({ onWrapped, onDashboard }: { onWrapped: () => void; onDashboard: () => void }) {
-  const [period, setPeriod] = useState<Period>(() => (/period=(\w+)/.exec(location.hash)?.[1] as Period) || "week");
+  const [source, setSource] = useState<Source>(() => (hashGet(/source=(spotify|youtube|github|screen)/) as Source) || "spotify");
+  const [period, setPeriod] = useState<Period>(() => (hashGet(/period=(\w+)/) as Period) || "week");
   const [d, setD] = useState<Stats | null>(null);
   const [err, setErr] = useState("");
-  const [tab, setTab] = useState<Tab>(() => (/tab=(tracks|artists|albums)/.exec(location.hash)?.[1] as Tab) || "tracks");
-  const [rankBy, setRankBy] = useState<"plays" | "ms">("plays");
+  const [tabIdx, setTabIdx] = useState(() => Number(hashGet(/tab=(\d)/) ?? 0));
+  const [rankBy, setRankBy] = useState<"count" | "weight">("count");
 
   useEffect(() => {
     setErr("");
-    fetch(`/api/stats?period=${period}`).then((r) => r.json())
+    fetch(`/api/stats?source=${source}&period=${period}`).then((r) => r.json())
       .then((x) => { if (x.error) throw new Error(x.error); setD(x as Stats); })
       .catch((e: Error) => setErr(`Could not load: ${e.message}`));
-  }, [period]);
+  }, [source, period]);
 
-  const rows: RankRow[] = d ? [...d[tab]].sort((a, b) => (rankBy === "plays" ? b.plays - a.plays || b.ms - a.ms : b.ms - a.ms || b.plays - a.plays)).slice(0, 10) : [];
-  const top = rows.length ? (rankBy === "plays" ? rows[0].plays : rows[0].ms) || 1 : 1;
-  const k = d?.kpi;
-  const t = k ? dur(k.ms) : { big: "-", small: "" };
+  const tab: Tab | undefined = d ? d.tabs[Math.min(tabIdx, d.tabs.length - 1)] : undefined;
+  const both = !!tab && tab.count_label !== null && tab.weight_kind !== null;
+  const by: "count" | "weight" = !tab ? "count" : tab.count_label === null ? "weight" : tab.weight_kind === null ? "count" : rankBy;
+  const rows: RankRow[] = tab ? [...tab.rows].sort((a, b) => b[by] - a[by] || b.count - a.count || b.weight - a.weight).slice(0, 10) : [];
+  const top = rows.length ? rows[0][by] || 1 : 1;
   const wd = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const peak = d && d.by_hour.some((v) => v > 0) ? d.by_hour.indexOf(Math.max(...d.by_hour)) : null;
+  const o = d?.other;
+  const vk = d?.value_kind ?? "count";
+  const valueNoun = vk === "count" ? (source === "github" ? "commits" : "videos") : "time";
 
   return (
-    <div className="s-page th-spotify">
+    <div className={`s-page ${THEMES[source]}`}>
       <header className="glass s-head">
-        <h1>Listening Stats</h1>
-        <div className="s-periods">
-          {PERIODS.map(([p, l]) => (
-            <button key={p} className={p === period ? "on" : ""} onClick={() => setPeriod(p)}>{l}</button>
+        <h1>{TITLES[source]}</h1>
+        <div className="s-sources">
+          {SOURCES.map(([s, l]) => (
+            <button key={s} className={s === source ? "on" : ""} onClick={() => { setSource(s); setTabIdx(0); setRankBy("count"); }}>{l}</button>
           ))}
         </div>
         <div className="s-nav">
           <button onClick={onWrapped}>Wrapped</button>
           <button onClick={onDashboard}>Dashboard</button>
         </div>
+        <div className="s-periods">
+          {PERIODS.map(([p, l]) => (
+            <button key={p} className={p === period ? "on" : ""} onClick={() => setPeriod(p)}>{l}</button>
+          ))}
+        </div>
       </header>
       {err && <div className="s-err">{err}</div>}
-      {d && k && (
+      {d && tab && (
         <>
           <section className="s-kpis">
-            <Kpi label={`Listening time · ${d.label}`} big={t.big} small={t.small}
-              note={k.change_pct === null ? "no earlier period to compare" : `${k.change_pct >= 0 ? "▲" : "▼"} ${Math.abs(k.change_pct)}% vs the previous period`} />
-            <Kpi label="Plays" big={fmtN(k.plays)} note="tracks played" />
-            <Kpi label="Artists" big={fmtN(k.artists)} note="different artists" />
-            <Kpi label="Tracks" big={fmtN(k.tracks)} note="different songs" />
-            <Kpi label="Peak hour" big={k.peak_hour === null ? "-" : hourLabel(k.peak_hour)} note="most listening" />
+            {d.kpis.map((k) => <Kpi key={k.label} {...k} label={k.label === "Listening time" || k.label === "Screen time" ? `${k.label} · ${d.label}` : k.label} />)}
           </section>
 
           <div className="s-grid">
             <section className="glass s-table">
               <div className="s-tabs">
                 <div>
-                  {(["tracks", "artists", "albums"] as Tab[]).map((x) => (
-                    <button key={x} className={x === tab ? "on" : ""} onClick={() => setTab(x)}>{x[0].toUpperCase() + x.slice(1)}</button>
+                  {d.tabs.map((x, i) => (
+                    <button key={x.id} className={i === tabIdx ? "on" : ""} onClick={() => { setTabIdx(i); setRankBy("count"); }}>{x.label}</button>
                   ))}
                 </div>
-                <div className="s-rankby">
-                  Rank by
-                  <button className={rankBy === "plays" ? "on" : ""} onClick={() => setRankBy("plays")}>Plays</button>
-                  <button className={rankBy === "ms" ? "on" : ""} onClick={() => setRankBy("ms")}>Time</button>
-                </div>
+                {both && (
+                  <div className="s-rankby">
+                    Rank by
+                    <button className={rankBy === "count" ? "on" : ""} onClick={() => setRankBy("count")}>{tab.count_label}</button>
+                    <button className={rankBy === "weight" ? "on" : ""} onClick={() => setRankBy("weight")}>{vk === "count" ? "Size" : "Time"}</button>
+                  </div>
+                )}
               </div>
               {rows.length === 0 ? (
-                <div className="s-empty">No Spotify plays in this period. Import your export: <code>wrapped spotify import PATH</code></div>
+                <div className="s-empty">No {source === "screen" ? "tracker samples" : source === "github" ? "commits" : source === "youtube" ? "watch history" : "plays"} in this period.{" "}
+                  {source === "spotify" && <>Import your export: <code>wrapped spotify import PATH</code></>}
+                  {source === "youtube" && <>Import your Takeout: <code>wrapped youtube import PATH</code></>}
+                  {source === "github" && <>Sync: <code>wrapped github sync --user NAME</code></>}
+                  {source === "screen" && <>Run <code>wrapped track</code> and let it collect.</>}
+                </div>
               ) : (
                 <table>
-                  <thead><tr><th>#</th><th>{tab === "tracks" ? "Track" : tab === "artists" ? "Artist" : "Album"}</th><th className="r">Plays</th><th className="r">Time</th></tr></thead>
+                  <thead>
+                    <tr><th>#</th><th>{tab.col}</th>
+                      {tab.count_label && <th className="r">{tab.count_label}</th>}
+                      {tab.weight_kind && <th className="r">{tab.weight_kind === "bytes" ? "Size" : "Time"}</th>}
+                    </tr>
+                  </thead>
                   <tbody>
                     {rows.map((r, i) => (
                       <tr key={r.name + r.sub}>
@@ -119,78 +173,64 @@ export default function StatsView({ onWrapped, onDashboard }: { onWrapped: () =>
                         <td>
                           <div className="nm">{r.name}</div>
                           {r.sub && <div className="sb">{r.sub}</div>}
-                          <div className="rb"><i style={{ width: `${Math.max(3, (100 * (rankBy === "plays" ? r.plays : r.ms)) / top)}%` }} /></div>
+                          <div className="rb"><i style={{ width: `${Math.max(3, (100 * r[by]) / top)}%` }} /></div>
                         </td>
-                        <td className="r">{fmtN(r.plays)}</td>
-                        <td className="r">{durText(r.ms)}</td>
+                        {tab.count_label && <td className="r">{fmtN(r.count)}</td>}
+                        {tab.weight_kind && <td className="r">{fmtWeight(tab.weight_kind, r.weight)}</td>}
                       </tr>
                     ))}
                   </tbody>
                 </table>
               )}
-              <div className="s-foot">Top {rows.length}, ranked by {rankBy === "plays" ? "plays" : "time"}</div>
+              <div className="s-foot">{tab.note ?? `Top ${rows.length}, ranked by ${by === "count" ? (tab.count_label ?? "").toLowerCase() : vk === "count" ? "size" : "time"}`}</div>
             </section>
 
             <aside className="s-side">
               <section className="glass s-panel">
-                <h3>By hour <span>busiest at {k.peak_hour === null ? "-" : hourLabel(k.peak_hour)}</span></h3>
-                <Bars values={d.by_hour} labels={d.by_hour.map((_, h) => hourLabel(h))} accent={k.peak_hour} />
+                <h3>By hour <span>busiest at {peak === null ? "-" : hourLabel(peak)}</span></h3>
+                <Bars values={d.by_hour} labels={d.by_hour.map((_, h) => hourLabel(h))} accent={peak} fmt={(v) => fmtValue(vk, v)} />
                 <div className="s-axis"><span>12 am</span><span>12 pm</span><span>11 pm</span></div>
               </section>
               <section className="glass s-panel">
-                <h3>By weekday</h3>
-                <Bars values={d.by_weekday} labels={wd} accent={d.by_weekday.indexOf(Math.max(...d.by_weekday))} />
+                <h3>By weekday <span>{valueNoun}</span></h3>
+                <Bars values={d.by_weekday} labels={wd} accent={d.by_weekday.some((v) => v > 0) ? d.by_weekday.indexOf(Math.max(...d.by_weekday)) : null} fmt={(v) => fmtValue(vk, v)} />
                 <div className="s-axis wk">{wd.map((w) => <span key={w}>{w}</span>)}</div>
               </section>
               <section className="glass s-panel">
                 <h3>Last 26 weeks</h3>
-                <Heat days={d.heatmap.days} />
-                <div className="s-foot">{d.heatmap.days_with_music} of {d.heatmap.total_days} days had music</div>
+                <Heat days={d.heatmap.days} fmt={(v) => fmtValue(vk, v)} />
+                <div className="s-foot">{d.heatmap.active_days} of {d.heatmap.total_days} days with activity</div>
               </section>
             </aside>
           </div>
 
           <section className="glass s-recent">
-            <h3>Recently played</h3>
+            <h3>{source === "spotify" ? "Recently played" : source === "youtube" ? "Recently watched" : source === "github" ? "Latest commits" : "Recent apps"}</h3>
             {d.recent.length === 0 ? <div className="s-empty">Nothing yet</div> : (
               <div className="s-rail">
                 {d.recent.map((r, i) => (
-                  <div key={i} className="s-rc"><b>{r.track}</b><span>{r.artist}</span><em>{ago(r.ts)}</em></div>
+                  <div key={i} className="s-rc"><b title={r.title}>{r.title}</b><span>{r.sub || "\u00a0"}</span><em>{ago(r.ts)}</em></div>
                 ))}
               </div>
             )}
           </section>
 
-          <section className="glass s-other">
-            <h3>Beyond music · {d.label}</h3>
-            <div>
-              <span>Screen time <b>{d.other.screen_secs > 0 ? durText(d.other.screen_secs * 1000) : "no data"}</b></span>
-              <span>YouTube <b>{d.other.youtube_videos > 0 ? `${d.other.youtube_videos} videos` : "no data"}</b></span>
-              <span>GitHub <b>{d.other.github_commits > 0 ? `${d.other.github_commits} commits` : "no data"}</b></span>
-            </div>
-          </section>
-          <p className="s-note">Source: your Spotify export (plays under 30 seconds count as skips and are left out). The export has no genre, cover art or earnings data, so those are not shown.</p>
+          {o && (
+            <section className="glass s-other">
+              <h3>The same period elsewhere · {d.label}</h3>
+              <div>
+                {source !== "spotify" && <span>Spotify <b>{o.spotify_ms > 0 ? durText(o.spotify_ms) : "no data"}</b></span>}
+                {source !== "youtube" && <span>YouTube <b>{o.youtube_videos > 0 ? `${o.youtube_videos} videos` : "no data"}</b></span>}
+                {source !== "github" && <span>GitHub <b>{o.github_commits > 0 ? `${o.github_commits} commits` : "no data"}</b></span>}
+                {source !== "screen" && <span>Screen time <b>{o.screen_secs > 0 ? durText(o.screen_secs * 1000) : "no data"}</b></span>}
+              </div>
+            </section>
+          )}
+          <p className="s-note">
+            {d.caveats.join(" ")} Not available from this source: {d.unavailable.join(", ")}.
+          </p>
         </>
       )}
-    </div>
-  );
-}
-
-function Heat({ days }: { days: { date: string; ms: number }[] }) {
-  const max = Math.max(...days.map((x) => x.ms), 1);
-  // columns are weeks (Monday first); days[0] is a Monday
-  const cols: { date: string; ms: number }[][] = [];
-  for (let i = 0; i < days.length; i += 7) cols.push(days.slice(i, i + 7));
-  return (
-    <div className="s-heat">
-      {cols.map((c, ci) => (
-        <div key={ci}>
-          {c.map((x) => {
-            const lvl = x.ms === 0 ? 0 : Math.min(4, 1 + Math.floor((3.999 * x.ms) / max));
-            return <i key={x.date} className={`l${lvl}`} title={`${x.date}: ${x.ms ? durText(x.ms) : "no music"}`} />;
-          })}
-        </div>
-      ))}
     </div>
   );
 }

@@ -1,39 +1,166 @@
-//! Detailed listening stats for the Stats view (/api/stats).
-//! Spotify numbers come from the export only. There is no genre or revenue data in it, so none is reported.
+//! Detailed stats pages (/api/stats?source=spotify|youtube|github|screen&period=...).
+//! Every number comes from rows we really imported. Nothing is estimated: sources that
+//! lack a metric (watch time, genre, stars) simply do not report it.
 
 use crate::recap::{local_midnight, rfc3339_utc};
-use crate::report;
 use crate::spotify::MIN_MS;
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Timelike};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-struct Play {
+/// One thing that happened: a play, a watch, a commit, a screen sample.
+struct Ev {
     ts: i64,
-    artist: String,
-    track: String,
-    album: String,
-    ms: i64,
+    /// weight: ms (spotify), seconds (screen), 1 (youtube, github)
+    w: i64,
+    /// (tab index, name, sub)
+    items: Vec<(usize, String, String)>,
+    /// distinct-item key for "unique" KPIs
+    uniq: String,
 }
 
-fn load_plays(conn: &Connection, from_ts: i64, to_ts: i64) -> Result<Vec<Play>, String> {
-    let mut stmt = conn
-        .prepare(
-            "SELECT ended_at, artist, track, album, ms_played FROM spotify_plays
-             WHERE ended_at >= ?1 AND ended_at < ?2 AND ms_played >= ?3 ORDER BY ended_at",
-        )
-        .map_err(|e| e.to_string())?;
-    let rows = stmt
-        .query_map(params![rfc3339_utc(from_ts), rfc3339_utc(to_ts), MIN_MS], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?))
-        })
-        .map_err(|e| e.to_string())?;
+struct TabMeta {
+    id: &'static str,
+    label: &'static str,
+    col: &'static str,
+    count_label: Option<&'static str>,
+    weight_kind: Option<&'static str>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Source {
+    Spotify,
+    Youtube,
+    Github,
+    Screen,
+}
+
+impl Source {
+    fn parse(s: &str) -> Result<Source, String> {
+        match s {
+            "spotify" => Ok(Source::Spotify),
+            "youtube" => Ok(Source::Youtube),
+            "github" => Ok(Source::Github),
+            "screen" => Ok(Source::Screen),
+            _ => Err("bad source, use spotify, youtube, github or screen".into()),
+        }
+    }
+    /// What by-hour, by-weekday and heatmap values are measured in.
+    fn value_kind(self) -> &'static str {
+        match self {
+            Source::Spotify => "ms",
+            Source::Screen => "secs",
+            _ => "count",
+        }
+    }
+    fn tabs(self) -> Vec<TabMeta> {
+        match self {
+            Source::Spotify => vec![
+                TabMeta { id: "tracks", label: "Tracks", col: "Track", count_label: Some("Plays"), weight_kind: Some("ms") },
+                TabMeta { id: "artists", label: "Artists", col: "Artist", count_label: Some("Plays"), weight_kind: Some("ms") },
+                TabMeta { id: "albums", label: "Albums", col: "Album", count_label: Some("Plays"), weight_kind: Some("ms") },
+            ],
+            Source::Youtube => vec![
+                TabMeta { id: "videos", label: "Videos", col: "Video", count_label: Some("Watches"), weight_kind: None },
+                TabMeta { id: "channels", label: "Channels", col: "Channel", count_label: Some("Videos"), weight_kind: None },
+            ],
+            Source::Github => vec![
+                TabMeta { id: "repos", label: "Repos", col: "Repository", count_label: Some("Commits"), weight_kind: None },
+                TabMeta { id: "languages", label: "Languages", col: "Language", count_label: None, weight_kind: Some("bytes") },
+            ],
+            Source::Screen => vec![
+                TabMeta { id: "apps", label: "Apps", col: "App", count_label: None, weight_kind: Some("secs") },
+                TabMeta { id: "windows", label: "Windows", col: "Window title", count_label: None, weight_kind: Some("secs") },
+            ],
+        }
+    }
+}
+
+fn parse_utc(s: &str) -> Option<i64> {
+    DateTime::parse_from_rfc3339(s).ok().map(|t| t.timestamp())
+}
+
+fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Result<Vec<Ev>, String> {
+    let e = |x: rusqlite::Error| x.to_string();
+    let (f, t) = (rfc3339_utc(from_ts), rfc3339_utc(to_ts));
     let mut out = Vec::new();
-    for row in rows {
-        let (at, artist, track, album, ms) = row.map_err(|e| e.to_string())?;
-        if let Ok(t) = DateTime::parse_from_rfc3339(&at) {
-            out.push(Play { ts: t.timestamp(), artist, track, album, ms });
+    match src {
+        Source::Spotify => {
+            let mut st = conn
+                .prepare("SELECT ended_at, artist, track, album, ms_played FROM spotify_plays WHERE ended_at >= ?1 AND ended_at < ?2 AND ms_played >= ?3 ORDER BY ended_at")
+                .map_err(e)?;
+            let rows = st
+                .query_map(params![f, t, MIN_MS], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, i64>(4)?)))
+                .map_err(e)?;
+            for row in rows {
+                let (at, artist, track, album, ms) = row.map_err(e)?;
+                let Some(ts) = parse_utc(&at) else { continue };
+                let mut items = vec![(0, track.clone(), artist.clone())];
+                if !artist.is_empty() {
+                    items.push((1, artist.clone(), String::new()));
+                }
+                if !album.is_empty() {
+                    items.push((2, album, artist.clone()));
+                }
+                out.push(Ev { ts, w: ms, items, uniq: format!("{}\u{1}{}", track, artist) });
+            }
+        }
+        Source::Youtube => {
+            let mut st = conn
+                .prepare("SELECT watched_at, title, channel FROM youtube_watches WHERE watched_at >= ?1 AND watched_at < ?2 ORDER BY watched_at")
+                .map_err(e)?;
+            let rows = st
+                .query_map(params![f, t], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+                .map_err(e)?;
+            for row in rows {
+                let (at, title, channel) = row.map_err(e)?;
+                let Some(ts) = parse_utc(&at) else { continue };
+                let mut items = vec![(0, title.clone(), channel.clone())];
+                if !channel.is_empty() {
+                    items.push((1, channel.clone(), String::new()));
+                }
+                out.push(Ev { ts, w: 1, items, uniq: format!("{}\u{1}{}", title, channel) });
+            }
+        }
+        Source::Github => {
+            let mut st = conn
+                .prepare("SELECT committed_at, repo, sha FROM github_commits WHERE committed_at >= ?1 AND committed_at < ?2 ORDER BY committed_at")
+                .map_err(e)?;
+            let rows = st
+                .query_map(params![f, t], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+                .map_err(e)?;
+            for row in rows {
+                let (at, repo, sha) = row.map_err(e)?;
+                let Some(ts) = parse_utc(&at) else { continue };
+                out.push(Ev { ts, w: 1, items: vec![(0, repo, String::new())], uniq: sha });
+            }
+        }
+        Source::Screen => {
+            let mut st = conn
+                .prepare("SELECT ts, app, title FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id")
+                .map_err(e)?;
+            let rows: Vec<(i64, String, String)> = st
+                .query_map(params![from_ts, to_ts], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+                .map_err(e)?
+                .collect::<Result<_, _>>()
+                .map_err(e)?;
+            const MAX_GAP: i64 = 30; // same cap as `top` and `recap`
+            for (i, (ts, app, title)) in rows.iter().enumerate() {
+                let gap = match rows.get(i + 1) {
+                    Some((n, _, _)) => (n - ts).min(MAX_GAP),
+                    None => MAX_GAP,
+                }
+                .max(0);
+                if gap == 0 {
+                    continue;
+                }
+                let mut items = vec![(0, app.clone(), String::new())];
+                if !title.is_empty() {
+                    items.push((1, title.clone(), app.clone()));
+                }
+                out.push(Ev { ts: *ts, w: gap, items, uniq: app.clone() });
+            }
         }
     }
     Ok(out)
@@ -46,17 +173,15 @@ fn day_start(d: NaiveDate) -> i64 {
 /// (from_ts, to_ts exclusive, label)
 fn period_bounds(period: &str) -> Result<(i64, i64, String), String> {
     let today = Local::now().date_naive();
-    let tomorrow = today + Duration::days(1);
-    let to = day_start(tomorrow);
+    let to = day_start(today + Duration::days(1));
     Ok(match period {
         "today" => (day_start(today), to, "Today".into()),
         "week" => (day_start(crate::recap::week_start(today)), to, "This week".into()),
         "month" => (day_start(NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap()), to, "This month".into()),
         "lastmonth" => {
             let first = NaiveDate::from_ymd_opt(today.year(), today.month(), 1).unwrap();
-            let prev_last = first - Duration::days(1);
-            let prev_first = NaiveDate::from_ymd_opt(prev_last.year(), prev_last.month(), 1).unwrap();
-            (day_start(prev_first), day_start(first), "Last month".into())
+            let pl = first - Duration::days(1);
+            (day_start(NaiveDate::from_ymd_opt(pl.year(), pl.month(), 1).unwrap()), day_start(first), "Last month".into())
         }
         "4weeks" => (day_start(today - Duration::days(27)), to, "Last 4 weeks".into()),
         "6months" => (day_start(today - Duration::days(182)), to, "Last 6 months".into()),
@@ -66,130 +191,262 @@ fn period_bounds(period: &str) -> Result<(i64, i64, String), String> {
     })
 }
 
-#[derive(Default)]
-struct Agg {
-    plays: i64,
-    ms: i64,
+fn local(ts: i64) -> Option<DateTime<Local>> {
+    DateTime::from_timestamp(ts, 0).map(|d| d.with_timezone(&Local))
 }
 
-fn ranked(map: HashMap<(String, String), Agg>, limit: usize) -> Vec<Value> {
+#[derive(Default)]
+struct Agg {
+    count: i64,
+    weight: i64,
+}
+
+fn rows_json(map: HashMap<(String, String), Agg>, limit: usize) -> Vec<Value> {
     let mut v: Vec<_> = map.into_iter().collect();
-    v.sort_by(|a, b| b.1.plays.cmp(&a.1.plays).then(b.1.ms.cmp(&a.1.ms)).then(a.0.cmp(&b.0)));
-    // keep a pool large enough for both "by plays" and "by time" orderings
-    let mut by_time = v.iter().map(|(k, a)| (k.clone(), a.ms, a.plays)).collect::<Vec<_>>();
-    by_time.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    let mut keep: Vec<(String, String)> = v.iter().take(limit).map(|(k, _)| k.clone()).collect();
-    for (k, _, _) in by_time.iter().take(limit) {
-        if !keep.contains(k) {
-            keep.push(k.clone());
-        }
-    }
+    v.sort_by(|a, b| b.1.count.cmp(&a.1.count).then(b.1.weight.cmp(&a.1.weight)).then(a.0.cmp(&b.0)));
+    let mut keep: HashSet<(String, String)> = v.iter().take(limit).map(|(k, _)| k.clone()).collect();
+    let mut bw: Vec<_> = v.iter().map(|(k, a)| (k.clone(), a.weight)).collect();
+    bw.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
+    keep.extend(bw.into_iter().take(limit).map(|(k, _)| k));
     v.into_iter()
         .filter(|(k, _)| keep.contains(k))
-        .map(|((name, sub), a)| json!({"name": name, "sub": sub, "plays": a.plays, "ms": a.ms}))
+        .map(|((name, sub), a)| json!({"name": name, "sub": sub, "count": a.count, "weight": a.weight}))
         .collect()
 }
 
-pub fn stats_json(conn: &Connection, period: &str) -> Result<Value, String> {
-    let (from_ts, to_ts, label) = period_bounds(period)?;
-    let plays = load_plays(conn, from_ts, to_ts)?;
+fn longest_streak(days: &HashSet<NaiveDate>) -> i64 {
+    let mut v: Vec<_> = days.iter().copied().collect();
+    v.sort();
+    let (mut best, mut cur) = (0i64, 0i64);
+    let mut prev: Option<NaiveDate> = None;
+    for d in v {
+        cur = if prev.map_or(false, |p| d - p == Duration::days(1)) { cur + 1 } else { 1 };
+        best = best.max(cur);
+        prev = Some(d);
+    }
+    best
+}
 
-    let ms: i64 = plays.iter().map(|p| p.ms).sum();
-    let mut tracks: HashMap<(String, String), Agg> = HashMap::new();
-    let mut artists: HashMap<(String, String), Agg> = HashMap::new();
-    let mut albums: HashMap<(String, String), Agg> = HashMap::new();
+fn kpi(label: &str, value: Option<i64>, kind: &str, note: Option<String>) -> Value {
+    json!({"label": label, "value": value, "kind": kind, "note": note})
+}
+
+pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value, String> {
+    let src = Source::parse(source)?;
+    let (from_ts, to_ts, label) = period_bounds(period)?;
+    let evs = load_events(conn, src, from_ts, to_ts)?;
+    let tabs_meta = src.tabs();
+
+    let total_w: i64 = evs.iter().map(|e| e.w).sum();
+    let mut maps: Vec<HashMap<(String, String), Agg>> = (0..tabs_meta.len()).map(|_| HashMap::new()).collect();
     let mut by_hour = vec![0i64; 24];
     let mut by_weekday = vec![0i64; 7];
-    for p in &plays {
-        let t = |a: &mut Agg| {
-            a.plays += 1;
-            a.ms += p.ms;
-        };
-        t(tracks.entry((p.track.clone(), p.artist.clone())).or_default());
-        if !p.artist.is_empty() {
-            t(artists.entry((p.artist.clone(), String::new())).or_default());
+    let mut active: HashSet<NaiveDate> = HashSet::new();
+    let mut uniq: HashSet<&str> = HashSet::new();
+    for e in &evs {
+        for (ti, name, sub) in &e.items {
+            let a = maps[*ti].entry((name.clone(), sub.clone())).or_default();
+            a.count += 1;
+            a.weight += e.w;
         }
-        if !p.album.is_empty() {
-            t(albums.entry((p.album.clone(), p.artist.clone())).or_default());
-        }
-        if let Some(l) = DateTime::from_timestamp(p.ts, 0).map(|d| d.with_timezone(&Local)) {
-            by_hour[l.hour() as usize] += p.ms;
-            by_weekday[l.weekday().num_days_from_monday() as usize] += p.ms;
+        uniq.insert(&e.uniq);
+        if let Some(l) = local(e.ts) {
+            by_hour[l.hour() as usize] += e.w;
+            by_weekday[l.weekday().num_days_from_monday() as usize] += e.w;
+            active.insert(l.date_naive());
         }
     }
-    let n_tracks = tracks.len();
-    let n_artists = artists.len();
-    let peak_hour = if ms > 0 {
-        by_hour.iter().enumerate().max_by_key(|(_, v)| **v).map(|(h, _)| h as i64)
-    } else {
-        None
-    };
+    let distinct: Vec<usize> = maps.iter().map(|m| m.len()).collect();
+    let peak = if total_w > 0 { by_hour.iter().enumerate().max_by_key(|(_, v)| **v).map(|(h, _)| h as i64) } else { None };
 
-    // Change vs the previous window of the same length (not for all time).
     let change_pct: Option<f64> = if period == "all" {
         None
     } else {
         let len = to_ts - from_ts;
-        let prev: i64 = load_plays(conn, from_ts - len, from_ts)?.iter().map(|p| p.ms).sum();
+        let prev: i64 = load_events(conn, src, from_ts - len, from_ts)?.iter().map(|e| e.w).sum();
         if prev > 0 {
-            Some(((ms as f64 - prev as f64) / prev as f64 * 100.0 * 10.0).round() / 10.0)
+            Some(((total_w as f64 - prev as f64) / prev as f64 * 1000.0).round() / 10.0)
         } else {
             None
         }
     };
+    let change_note = change_pct.map(|c| if c == 0.0 { "same as the previous period".to_string() } else { format!("{} {}% vs the previous period", if c > 0.0 { "up" } else { "down" }, c.abs()) });
+    let active_days = active.len() as i64;
 
-    // 26-week heatmap, independent of the chosen period: daily minutes, Monday-aligned columns.
+    let kpis = match src {
+        Source::Spotify => vec![
+            kpi("Listening time", Some(total_w), "ms", change_note),
+            kpi("Plays", Some(evs.len() as i64), "count", Some("tracks played".into())),
+            kpi("Artists", Some(distinct[1] as i64), "count", Some("different artists".into())),
+            kpi("Tracks", Some(distinct[0] as i64), "count", Some("different songs".into())),
+            kpi("Peak hour", peak, "hour", Some("most listening".into())),
+        ],
+        Source::Youtube => vec![
+            kpi("Videos watched", Some(evs.len() as i64), "count", change_note),
+            kpi("Channels", Some(distinct[1] as i64), "count", Some("different channels".into())),
+            kpi("Unique videos", Some(uniq.len() as i64), "count", Some("not counting rewatches".into())),
+            kpi("Active days", Some(active_days), "count", Some("days with a watch".into())),
+            kpi("Peak hour", peak, "hour", Some("most watching".into())),
+        ],
+        Source::Github => vec![
+            kpi("Commits", Some(evs.len() as i64), "count", change_note),
+            kpi("Repositories", Some(distinct[0] as i64), "count", Some("with commits".into())),
+            kpi("Active days", Some(active_days), "count", Some("days with a commit".into())),
+            kpi("Longest streak", Some(longest_streak(&active)), "days", Some("days in a row".into())),
+            kpi("Peak hour", peak, "hour", Some("most commits".into())),
+        ],
+        Source::Screen => vec![
+            kpi("Screen time", Some(total_w * 1000), "ms", change_note),
+            kpi("Apps", Some(distinct[0] as i64), "count", Some("different apps".into())),
+            kpi("Active days", Some(active_days), "count", Some("days with tracking".into())),
+            kpi("Daily average", if active_days > 0 { Some(total_w * 1000 / active_days) } else { None }, "ms", Some("per active day".into())),
+            kpi("Peak hour", peak, "hour", Some("most active".into())),
+        ],
+    };
+
+    let mut tabs: Vec<Value> = Vec::new();
+    for (i, m) in tabs_meta.iter().enumerate() {
+        let mut rows = if src == Source::Github && m.id == "languages" {
+            let mut st = conn
+                .prepare("SELECT language, SUM(bytes) FROM github_repo_languages GROUP BY language ORDER BY 2 DESC LIMIT 50")
+                .map_err(|e| e.to_string())?;
+            let r: Vec<Value> = st
+                .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                .map_err(|e| e.to_string())?
+                .filter_map(|x| x.ok())
+                .map(|(n, b)| json!({"name": n, "sub": "", "count": 0, "weight": b}))
+                .collect();
+            r
+        } else {
+            rows_json(std::mem::take(&mut maps[i]), 50)
+        };
+        rows.shrink_to_fit();
+        let note = if src == Source::Github && m.id == "languages" {
+            Some("Bytes of code across all synced repos, not limited to the period.")
+        } else if src == Source::Screen && m.id == "windows" {
+            Some("Window titles as recorded by the tracker.")
+        } else {
+            None
+        };
+        tabs.push(json!({
+            "id": m.id, "label": m.label, "col": m.col, "count_label": m.count_label,
+            "weight_kind": m.weight_kind, "note": note, "rows": rows,
+        }));
+    }
+
+    // 26-week heatmap, independent of the chosen period.
     let today = Local::now().date_naive();
-    let this_monday = crate::recap::week_start(today);
-    let heat_start = this_monday - Duration::weeks(25);
-    let heat_plays = load_plays(conn, day_start(heat_start), day_start(today + Duration::days(1)))?;
+    let heat_start = crate::recap::week_start(today) - Duration::weeks(25);
     let mut daily: HashMap<NaiveDate, i64> = HashMap::new();
-    for p in &heat_plays {
-        if let Some(l) = DateTime::from_timestamp(p.ts, 0).map(|d| d.with_timezone(&Local)) {
-            *daily.entry(l.date_naive()).or_default() += p.ms;
+    for e in load_events(conn, src, day_start(heat_start), day_start(today + Duration::days(1)))? {
+        if let Some(l) = local(e.ts) {
+            *daily.entry(l.date_naive()).or_default() += e.w;
         }
     }
-    let days_with_music = daily.len();
-    let mut heat: Vec<Value> = Vec::new();
+    let mut heat = Vec::new();
     let mut d = heat_start;
     while d <= today {
-        heat.push(json!({"date": d.format("%Y-%m-%d").to_string(), "ms": daily.get(&d).copied().unwrap_or(0)}));
+        heat.push(json!({"date": d.format("%Y-%m-%d").to_string(), "v": daily.get(&d).copied().unwrap_or(0)}));
         d += Duration::days(1);
     }
 
-    let mut recent: Vec<Value> = load_plays(conn, 0, day_start(today + Duration::days(1)))?
-        .into_iter()
-        .rev()
-        .take(12)
-        .map(|p| json!({"track": p.track, "artist": p.artist, "ts": p.ts}))
-        .collect();
-    recent.truncate(12);
+    let recent = recent_json(conn, src)?;
 
-    // Other sources for the same window.
-    let screen_secs: i64 = report::top_apps(conn, from_ts, to_ts, 30, usize::MAX)
-        .map(|v| v.iter().map(|(_, s)| *s).sum())
-        .unwrap_or(0);
-    let (fs, ts_) = (rfc3339_utc(from_ts), rfc3339_utc(to_ts));
-    let one = |sql: &str| -> i64 { conn.query_row(sql, params![fs, ts_], |r| r.get(0)).unwrap_or(0) };
-    let yt = one("SELECT COUNT(*) FROM youtube_watches WHERE watched_at >= ?1 AND watched_at < ?2");
-    let commits = one("SELECT COUNT(*) FROM github_commits WHERE committed_at >= ?1 AND committed_at < ?2");
+    // The same period in every source, for the "Beyond" strip.
+    let secs: i64 = load_events(conn, Source::Screen, from_ts, to_ts)?.iter().map(|e| e.w).sum();
+    let count = |sql: &str| -> i64 { conn.query_row(sql, params![rfc3339_utc(from_ts), rfc3339_utc(to_ts)], |r| r.get(0)).unwrap_or(0) };
+    let other = json!({
+        "spotify_ms": count("SELECT COALESCE(SUM(ms_played),0) FROM spotify_plays WHERE ended_at >= ?1 AND ended_at < ?2 AND ms_played >= 30000"),
+        "youtube_videos": count("SELECT COUNT(*) FROM youtube_watches WHERE watched_at >= ?1 AND watched_at < ?2"),
+        "github_commits": count("SELECT COUNT(*) FROM github_commits WHERE committed_at >= ?1 AND committed_at < ?2"),
+        "screen_secs": secs,
+    });
+
+    let (caveats, unavailable): (Vec<&str>, Vec<&str>) = match src {
+        Source::Spotify => (
+            vec!["Source: your Spotify export. Plays under 30 seconds count as skips and are left out."],
+            vec!["genre", "earnings", "cover art"],
+        ),
+        Source::Youtube => (
+            vec!["Source: your Google Takeout watch history. Counts only; Takeout has no watch time. HTML exports read the clock as this PC's local time."],
+            vec!["watch time", "thumbnails", "likes"],
+        ),
+        Source::Github => (
+            vec!["Source: the GitHub API (commits from your most recently pushed repos). Times are commit times in your local timezone."],
+            vec!["stars", "pull request counts", "lines changed"],
+        ),
+        Source::Screen => (
+            vec!["Source: the local tracker (active window sampled every few seconds, gaps over 30 seconds are not counted). Time while the tracker is off is missing."],
+            vec!["idle detection", "per-site breakdown"],
+        ),
+    };
 
     Ok(json!({
-        "period": period,
-        "label": label,
-        "kpi": {
-            "ms": ms, "plays": plays.len(), "artists": n_artists, "tracks": n_tracks,
-            "peak_hour": peak_hour, "change_pct": change_pct,
-        },
-        "tracks": ranked(tracks, 50),
-        "artists": ranked(artists, 50),
-        "albums": ranked(albums, 50),
-        "by_hour": by_hour,
-        "by_weekday": by_weekday,
-        "heatmap": { "days": heat, "days_with_music": days_with_music, "total_days": heat.len() },
+        "source": source, "period": period, "label": label,
+        "value_kind": src.value_kind(),
+        "kpis": kpis,
+        "tabs": tabs,
+        "by_hour": by_hour, "by_weekday": by_weekday,
+        "heatmap": { "days": heat, "active_days": daily.values().filter(|v| **v > 0).count(), "total_days": heat_len(&daily, heat_start, today) },
         "recent": recent,
-        "other": { "screen_secs": screen_secs, "youtube_videos": yt, "github_commits": commits },
+        "other": other,
+        "caveats": caveats,
+        "unavailable": unavailable,
     }))
+}
+
+fn heat_len(_d: &HashMap<NaiveDate, i64>, start: NaiveDate, end: NaiveDate) -> i64 {
+    (end - start).num_days() + 1
+}
+
+fn recent_json(conn: &Connection, src: Source) -> Result<Vec<Value>, String> {
+    let e = |x: rusqlite::Error| x.to_string();
+    let mut out = Vec::new();
+    match src {
+        Source::Spotify => {
+            let mut st = conn.prepare("SELECT ended_at, track, artist FROM spotify_plays WHERE ms_played >= ?1 ORDER BY ended_at DESC LIMIT 12").map_err(e)?;
+            for r in st.query_map(params![MIN_MS], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(e)? {
+                let (at, t, a) = r.map_err(e)?;
+                if let Some(ts) = parse_utc(&at) {
+                    out.push(json!({"title": t, "sub": a, "ts": ts}));
+                }
+            }
+        }
+        Source::Youtube => {
+            let mut st = conn.prepare("SELECT watched_at, title, channel FROM youtube_watches ORDER BY watched_at DESC LIMIT 12").map_err(e)?;
+            for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(e)? {
+                let (at, t, c) = r.map_err(e)?;
+                if let Some(ts) = parse_utc(&at) {
+                    out.push(json!({"title": t, "sub": c, "ts": ts}));
+                }
+            }
+        }
+        Source::Github => {
+            let mut st = conn.prepare("SELECT committed_at, message, repo FROM github_commits ORDER BY committed_at DESC LIMIT 12").map_err(e)?;
+            for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(e)? {
+                let (at, m, repo) = r.map_err(e)?;
+                if let Some(ts) = parse_utc(&at) {
+                    out.push(json!({"title": m, "sub": repo, "ts": ts}));
+                }
+            }
+        }
+        Source::Screen => {
+            // Last window switches: collapse consecutive samples of the same app.
+            let mut st = conn.prepare("SELECT ts, app FROM samples ORDER BY ts DESC, id DESC LIMIT 400").map_err(e)?;
+            let mut last: Option<String> = None;
+            for r in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(e)? {
+                let (ts, app) = r.map_err(e)?;
+                if last.as_deref() != Some(app.as_str()) {
+                    out.push(json!({"title": app, "sub": "", "ts": ts}));
+                    last = Some(app);
+                    if out.len() >= 12 {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -197,29 +454,50 @@ mod tests {
     use super::*;
     use crate::db;
 
-    #[test]
-    fn empty_db_gives_zeroes() {
+    fn mem() -> Connection {
         let c = Connection::open_in_memory().unwrap();
         db::init(&c).unwrap();
-        let v = stats_json(&c, "week").unwrap();
-        assert_eq!(v["kpi"]["plays"], 0);
-        assert!(v["kpi"]["peak_hour"].is_null());
-        assert!(stats_json(&c, "nope").is_err());
+        c
     }
 
     #[test]
-    fn counts_and_rankings() {
-        let c = Connection::open_in_memory().unwrap();
-        db::init(&c).unwrap();
+    fn empty_db_gives_zeroes_for_every_source() {
+        let c = mem();
+        for s in ["spotify", "youtube", "github", "screen"] {
+            let v = stats_json(&c, s, "week").unwrap();
+            assert_eq!(v["kpis"].as_array().unwrap().len(), 5, "{}", s);
+            assert!(v["kpis"][4]["value"].is_null());
+        }
+        assert!(stats_json(&c, "spotify", "nope").is_err());
+        assert!(stats_json(&c, "nope", "week").is_err());
+    }
+
+    #[test]
+    fn spotify_counts_and_rankings() {
+        let c = mem();
         let now = chrono::Utc::now();
         for (i, (a, t, ms)) in [("A", "x", 200_000), ("A", "x", 100_000), ("B", "y", 400_000), ("B", "y", 10_000)].iter().enumerate() {
             let at = (now - Duration::minutes(i as i64 * 5)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
             c.execute("INSERT INTO spotify_plays VALUES (?1,?2,?3,'alb',?4,'w')", params![at, a, t, ms]).unwrap();
         }
-        let v = stats_json(&c, "all").unwrap();
-        assert_eq!(v["kpi"]["plays"], 3); // the 10 s play is a skip
-        assert_eq!(v["kpi"]["artists"], 2);
-        assert_eq!(v["tracks"][0]["name"], "x");
-        assert_eq!(v["tracks"][0]["plays"], 2);
+        let v = stats_json(&c, "spotify", "all").unwrap();
+        assert_eq!(v["kpis"][1]["value"], 3); // the 10 s play is a skip
+        assert_eq!(v["kpis"][2]["value"], 2);
+        assert_eq!(v["tabs"][0]["rows"][0]["name"], "x");
+        assert_eq!(v["tabs"][0]["rows"][0]["count"], 2);
+    }
+
+    #[test]
+    fn screen_gap_cap_and_streak() {
+        let c = mem();
+        let now = Local::now().timestamp();
+        for off in [0, 5, 10, 200] {
+            db::insert_sample(&c, now - 1000 + off, "a.exe", "t").unwrap();
+        }
+        let v = stats_json(&c, "screen", "all").unwrap();
+        // 5 + 5 + 30 (capped) + 30 (last) = 70 s
+        assert_eq!(v["kpis"][0]["value"], 70_000);
+        let days: HashSet<NaiveDate> = [(2026, 1, 1), (2026, 1, 2), (2026, 1, 4)].iter().map(|(y, m, d)| NaiveDate::from_ymd_opt(*y, *m, *d).unwrap()).collect();
+        assert_eq!(longest_streak(&days), 2);
     }
 }

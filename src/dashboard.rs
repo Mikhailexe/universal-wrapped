@@ -98,7 +98,8 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
         },
         "/api/stats" => {
             let period = query.split('&').find_map(|kv| kv.strip_prefix("period=")).unwrap_or("week");
-            match crate::stats::stats_json(conn, period) {
+            let source = query.split('&').find_map(|kv| kv.strip_prefix("source=")).unwrap_or("spotify");
+            match crate::stats::stats_json(conn, source, period) {
                 Ok(v) => ("200 OK", "application/json; charset=utf-8", v.to_string()),
                 Err(e) => ("400 Bad Request", "application/json; charset=utf-8", json!({"error": e}).to_string()),
             }

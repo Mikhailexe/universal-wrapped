@@ -164,3 +164,7 @@ All commands, the dashboard and the desktop app pick the file in this order: `--
 `wrapped dashboard` and the desktop app now open on a full-screen "Wrapped" slideshow (click right/left side, arrow keys or Space, swipe; the top bar picks This week / Last week / This month / This year; "Dashboard" opens the card view, Esc too). Slides: intro, screen time, top apps, Spotify minutes, top artist, top track, YouTube, GitHub, summary. A source with no data in the period gets no slide, and the last slide says which ones were skipped. Honesty notes are on the slides: screen time is sampled (measured), Spotify minutes are measured from the export, YouTube is a video count only (Takeout has no watch time).
 
 To rebuild after pulling: `cargo build --release` (the slideshow is already built into `assets/index.html`). For the desktop app: `cd src-tauri` then `cargo tauri build`.
+
+## Stats pages
+
+The Stats view (button in the slideshow and dashboard headers) has one page per source: Spotify, YouTube, GitHub and Screen time, each in its own palette. Same layout on each: period chips (Today to All time), KPI strip, ranked table with tabs, by-hour and by-weekday panels, a 26-week heatmap, a recent rail, and the same period in the other sources. Only real data is shown. Each page lists what its source cannot provide (for example YouTube has no watch time, Spotify's export has no genre). API: `/api/stats?source=spotify|youtube|github|screen&period=today|week|month|lastmonth|4weeks|6months|year|all`.

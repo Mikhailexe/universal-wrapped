@@ -11,17 +11,22 @@ export interface Recap {
 export type Scope = "week" | "lastweek" | "month" | "year";
 
 export type Period = "today" | "week" | "month" | "lastmonth" | "4weeks" | "6months" | "year" | "all";
-export interface RankRow { name: string; sub: string; plays: number; ms: number }
+export type Source = "spotify" | "youtube" | "github" | "screen";
+export interface Kpi { label: string; value: number | null; kind: "ms" | "count" | "hour" | "days"; note: string | null }
+export interface RankRow { name: string; sub: string; count: number; weight: number }
+export interface Tab { id: string; label: string; col: string; count_label: string | null; weight_kind: "ms" | "secs" | "bytes" | null; note: string | null; rows: RankRow[] }
 export interface Stats {
+  source: Source;
   period: Period;
   label: string;
-  kpi: { ms: number; plays: number; artists: number; tracks: number; peak_hour: number | null; change_pct: number | null };
-  tracks: RankRow[];
-  artists: RankRow[];
-  albums: RankRow[];
+  value_kind: "ms" | "secs" | "count";
+  kpis: Kpi[];
+  tabs: Tab[];
   by_hour: number[];
   by_weekday: number[];
-  heatmap: { days: { date: string; ms: number }[]; days_with_music: number; total_days: number };
-  recent: { track: string; artist: string; ts: number }[];
-  other: { screen_secs: number; youtube_videos: number; github_commits: number };
+  heatmap: { days: { date: string; v: number }[]; active_days: number; total_days: number };
+  recent: { title: string; sub: string; ts: number }[];
+  other: { spotify_ms: number; youtube_videos: number; github_commits: number; screen_secs: number };
+  caveats: string[];
+  unavailable: string[];
 }
