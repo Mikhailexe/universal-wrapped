@@ -154,3 +154,7 @@ cargo tauri build
 The app and installer end up in `src-tauri\target\release\` (and `bundle\`). To try it without installing: `cargo tauri dev`. The app reads `wrapped.db` from the folder you start it in, or the path in the `WRAPPED_DB` environment variable. Port 8787 must be free.
 
 If the Tauri build fails, `wrapped dashboard` still gives the same UI in your browser. Send the error text and I will fix it.
+
+## Which database file is used
+
+All commands, the dashboard and the desktop app pick the file in this order: `--db PATH`, the `WRAPPED_DB` environment variable, `wrapped.db` in the current folder if it exists, a `wrapped.db` in a parent folder of the program (so `src-tauri\target\release\wrapped-desktop.exe` finds the one in the project folder), else a new `wrapped.db` in the current folder. The dashboard and desktop app show the exact file and its row counts in the footer. If every card is empty, check that footer first: a wrong or empty file path is the usual reason. To force one file for good: `setx WRAPPED_DB "C:\full\path\wrapped.db"` (then open a new PowerShell).

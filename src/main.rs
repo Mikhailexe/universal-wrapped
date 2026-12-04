@@ -6,9 +6,9 @@ use wrapped::{dashboard, db, github, recap, report, spotify, tracker, youtube};
 #[derive(Parser)]
 #[command(name = "wrapped", about = "Universal Wrapped, Stage 0: window tracker + GitHub connector")]
 struct Cli {
-    /// Path to the SQLite file
-    #[arg(long, default_value = "wrapped.db", global = true)]
-    db: String,
+    /// Path to the SQLite file (default: WRAPPED_DB env var, else ./wrapped.db)
+    #[arg(long, global = true)]
+    db: Option<String>,
     #[command(subcommand)]
     cmd: Cmd,
 }
@@ -129,10 +129,11 @@ fn plural(n: i64, word: &str) -> String {
 
 fn main() {
     let cli = Cli::parse();
-    let conn = match db::open(&cli.db) {
+    let db_path = db::resolve_path(cli.db.as_deref());
+    let conn = match db::open(&db_path) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("Cannot open database {}: {}", cli.db, e);
+            eprintln!("Cannot open database {}: {}", db_path, e);
             std::process::exit(1);
         }
     };
@@ -142,7 +143,7 @@ fn main() {
                 eprintln!("Tracking only works on Windows.");
                 std::process::exit(1);
             }
-            println!("Tracking every {}s into {}. Press Ctrl+C to stop.", interval, cli.db);
+            println!("Tracking every {}s into {}. Press Ctrl+C to stop.", interval, db_path);
             loop {
                 if let Some((app, title)) = tracker::foreground() {
                     let ts = Local::now().timestamp();

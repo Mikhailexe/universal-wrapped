@@ -1,6 +1,8 @@
 // Desktop shell: runs the same local dashboard server as `wrapped dashboard`
 // in a background thread and shows it in a native window.
-// Database: ./wrapped.db, or the path in the WRAPPED_DB environment variable.
+// Database: WRAPPED_DB env var, else ./wrapped.db, else a wrapped.db found in a
+// parent folder of the exe (so src-tauri/target/release/ finds the project one).
+// The window footer shows the exact file in use.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use std::net::TcpStream;
@@ -10,7 +12,7 @@ use tauri::{WebviewUrl, WebviewWindowBuilder};
 const PORT: u16 = 8787;
 
 fn main() {
-    let db_path = std::env::var("WRAPPED_DB").unwrap_or_else(|_| "wrapped.db".to_string());
+    let db_path = wrapped::db::resolve_path(None);
     std::thread::spawn(move || {
         let conn = match wrapped::db::open(&db_path) {
             Ok(c) => c,

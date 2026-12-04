@@ -22,3 +22,6 @@
 
   .langs { margin-top:10px; }
   #err, #label { min-height:1em; }
+  .hint { margin-top:10px; }
+  code { background:#0f1115; padding:1px 5px; border-radius:4px; word-break:break-all; }
+  footer { padding:0 28px 28px; color:var(--muted); font-size:13px; }

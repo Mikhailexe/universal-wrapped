@@ -1,5 +1,39 @@
 use rusqlite::{params, Connection};
 
+/// Where the database lives. Order: explicit --db, WRAPPED_DB env var,
+/// ./wrapped.db if it exists, a wrapped.db in a parent folder of the
+/// executable (e.g. src-tauri/target/release/ -> project folder), else
+/// ./wrapped.db (created on first use).
+pub fn resolve_path(explicit: Option<&str>) -> String {
+    if let Some(p) = explicit {
+        return p.to_string();
+    }
+    if let Ok(p) = std::env::var("WRAPPED_DB") {
+        if !p.trim().is_empty() {
+            return p;
+        }
+    }
+    if std::path::Path::new("wrapped.db").exists() {
+        return "wrapped.db".to_string();
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let mut dir = exe.parent().map(|d| d.to_path_buf());
+        for _ in 0..6 {
+            match dir {
+                Some(d) => {
+                    let cand = d.join("wrapped.db");
+                    if cand.exists() {
+                        return cand.to_string_lossy().to_string();
+                    }
+                    dir = d.parent().map(|x| x.to_path_buf());
+                }
+                None => break,
+            }
+        }
+    }
+    "wrapped.db".to_string()
+}
+
 pub fn open(path: &str) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     init(&conn)?;

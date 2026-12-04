@@ -69,6 +69,13 @@ export default function App() {
         <main>
           <Card title="Screen time" big={fmtDur(data.screen.seconds)}>
             <Rows items={data.screen.top_apps} fmt={fmtDur} />
+            {data.screen.seconds === 0 && (
+              <div className="empty hint">
+                {data.db.samples === 0
+                  ? "This database has no screen-time samples. Run `wrapped track` in the project folder (same wrapped.db as below)."
+                  : `No samples in this period. Last sample: ${new Date(data.db.last_sample_ts * 1000).toLocaleString()}. Is \`wrapped track\` still running?`}
+              </div>
+            )}
           </Card>
           <Card title="GitHub" big={data.github.synced ? plural(data.github.commits, "commit") : "-"}>
             {data.github.synced ? (
@@ -79,7 +86,7 @@ export default function App() {
                 )}
               </>
             ) : (
-              <div className="empty">Not synced. Run: wrapped github sync</div>
+              <div className="empty">Not synced yet. In PowerShell, in the project folder: <code>$env:GITHUB_TOKEN="your_token"</code> (optional, raises the API limit from 60 to 5000/hour) then <code>.\target\release\wrapped.exe github sync --user YOUR_GITHUB_USERNAME</code></div>
             )}
           </Card>
           <Card title="Spotify" big={fmtDur(data.spotify.ms / 1000)}>
@@ -89,6 +96,11 @@ export default function App() {
             <Rows items={data.youtube.top_channels} fmt={(v) => plural(v, "video")} />
           </Card>
         </main>
+      )}
+      {data && (
+        <footer>
+          Database: <code>{data.db.path}</code> · {data.db.samples} screen samples · {data.db.github_commits} commits · {data.db.spotify_plays} Spotify plays · {data.db.youtube_watches} YouTube videos
+        </footer>
       )}
     </>
   );

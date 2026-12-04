@@ -19,7 +19,20 @@ pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value
     let pairs = |v: &Vec<(String, i64)>| -> Vec<Value> {
         v.iter().map(|(k, n)| json!({"name": k, "value": n})).collect()
     };
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |row| row.get(0)).unwrap_or(0) };
+    let path = conn
+        .path()
+        .map(|p| std::fs::canonicalize(p).map(|c| c.to_string_lossy().trim_start_matches(r"\\?\").to_string()).unwrap_or_else(|_| p.to_string()))
+        .unwrap_or_default();
     Ok(json!({
+        "db": {
+            "path": path,
+            "samples": count("SELECT COUNT(*) FROM samples"),
+            "last_sample_ts": count("SELECT COALESCE(MAX(ts),0) FROM samples"),
+            "github_commits": count("SELECT COUNT(*) FROM github_commits"),
+            "spotify_plays": count("SELECT COUNT(*) FROM spotify_plays"),
+            "youtube_watches": count("SELECT COUNT(*) FROM youtube_watches"),
+        },
         "label": r.label,
         "screen": { "seconds": r.tracked_secs, "top_apps": pairs(&r.top_apps) },
         "github": {
