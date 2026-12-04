@@ -138,10 +138,10 @@ For live editing: run `wrapped dashboard --no-open` in one terminal and `npm run
 ## Desktop app (Tauri 2) - NOT TESTED after the tray change
 One app instead of PowerShell windows. It shows the dashboard (opens on Stats), runs the tracker in the background (active window every 5 s, plus Spotify songs from the Windows media session) and lives in the system tray.
 - Closing the window hides it to the tray. Tracking keeps running. Tray icon: left click opens the window; right click menu: Open, "Start with Windows" (tick box), "Quit (stops tracking)".
-- "Start with Windows" writes a per-user entry in HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run (no admin). After a Windows start the app opens hidden in the tray. Untick it to remove the entry.
+- "Start with Windows" writes a per-user entry in HKCU\Software\Microsoft\Windows\CurrentVersion\Run (no admin). After a Windows start the app opens hidden in the tray. Untick it to remove the entry.
 - Only one copy runs: starting it again brings the first window back.
 - Do NOT also run `wrapped track` in PowerShell while the app is open: samples would be written twice.
-- The folder with the database: see "Which database file is used" below. Autostart starts the app from Windows' own folder, so set `setx WRAPPED_DB "C:\\full\\path\\wrapped.db"` once (then reopen PowerShell), otherwise the app may pick a different wrapped.db than the one you use now.
+- The folder with the database: see "Which database file is used" below. Autostart starts the app from Windows' own folder, so set `setx WRAPPED_DB "C:\full\path\wrapped.db"` once (then reopen PowerShell), otherwise the app may pick a different wrapped.db than the one you use now.
 
 Build (once, in PowerShell, in the project folder):
 ```
