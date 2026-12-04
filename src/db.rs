@@ -60,7 +60,17 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             week TEXT NOT NULL,         -- ISO week
             PRIMARY KEY (video_id, watched_at)
         );
-        CREATE INDEX IF NOT EXISTS idx_youtube_watches_week ON youtube_watches(week);",
+        CREATE INDEX IF NOT EXISTS idx_youtube_watches_week ON youtube_watches(week);
+        CREATE TABLE IF NOT EXISTS spotify_plays (
+            ended_at TEXT NOT NULL,     -- RFC3339 UTC
+            artist TEXT NOT NULL,
+            track TEXT NOT NULL,
+            album TEXT NOT NULL,
+            ms_played INTEGER NOT NULL,
+            week TEXT NOT NULL,
+            PRIMARY KEY (ended_at, artist, track)
+        );
+        CREATE INDEX IF NOT EXISTS idx_spotify_plays_week ON spotify_plays(week);",
     )
 }
 

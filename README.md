@@ -92,3 +92,21 @@ Source: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-r
 
 Notes: re-importing is safe (duplicates are skipped). Removed videos are skipped.
 HTML files only parse with English dates; the clock is read as your PC's local time.
+
+## Spotify listening history
+1. Request your data at https://www.spotify.com/account/privacy/ . Choose "Extended
+   streaming history" for the full history (can take up to 30 days), or the basic
+   "Account data" (usually a few days, last year only). Unzip the file when it arrives.
+2. Import (a file or the unzipped folder):
+
+       .\target\release\wrapped.exe spotify import C:\path\to\Spotify
+
+3. Summary:
+
+       .\target\release\wrapped.exe spotify summary
+
+Plays under 30 seconds count as skips and are left out. Podcasts are skipped.
+Both file shapes (Streaming_History_Audio_*.json and StreamingHistory*.json) are read.
+The sample files in tests/fixtures are approximations, not real exports.
+
+`wrapped recap` now includes Spotify and YouTube for the period too.

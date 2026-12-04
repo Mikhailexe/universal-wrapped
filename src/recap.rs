@@ -31,6 +31,13 @@ pub struct Recap {
     pub top_repos: Vec<(String, i64)>,
     /// (language, bytes) overall, not period-scoped
     pub languages: Vec<(String, i64)>,
+    pub yt_videos: i64,
+    /// (channel, videos) in the period
+    pub yt_top_channels: Vec<(String, i64)>,
+    pub sp_plays: i64,
+    pub sp_ms: i64,
+    /// (artist, ms) in the period
+    pub sp_top_artists: Vec<(String, i64)>,
 }
 
 /// Monday 00:00 local of the ISO week containing `d`.
@@ -128,6 +135,31 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
         .query_map(params![limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
 
+    let yt_videos = one("SELECT COUNT(*) FROM youtube_watches WHERE watched_at >= ?1 AND watched_at < ?2")?;
+    let mut stmt = conn.prepare(
+        "SELECT channel, COUNT(*) FROM youtube_watches
+         WHERE watched_at >= ?1 AND watched_at < ?2 AND channel <> ''
+         GROUP BY channel ORDER BY 2 DESC, 1 LIMIT ?3",
+    )?;
+    let yt_top_channels: Vec<(String, i64)> = stmt
+        .query_map(params![from_s, to_s, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let min_ms = crate::spotify::MIN_MS;
+    let (sp_plays, sp_ms): (i64, i64) = conn.query_row(
+        "SELECT COUNT(*), COALESCE(SUM(ms_played),0) FROM spotify_plays
+         WHERE ended_at >= ?1 AND ended_at < ?2 AND ms_played >= ?3",
+        params![from_s, to_s, min_ms],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    let mut stmt = conn.prepare(
+        "SELECT artist, SUM(ms_played) FROM spotify_plays
+         WHERE ended_at >= ?1 AND ended_at < ?2 AND ms_played >= ?3 AND artist <> ''
+         GROUP BY artist ORDER BY 2 DESC, 1 LIMIT ?4",
+    )?;
+    let sp_top_artists: Vec<(String, i64)> = stmt
+        .query_map(params![from_s, to_s, min_ms, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+
     Ok(Recap {
         label,
         from_ts,
@@ -140,6 +172,11 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
         pushes,
         top_repos,
         languages,
+        yt_videos,
+        yt_top_channels,
+        sp_plays,
+        sp_ms,
+        sp_top_artists,
     })
 }
 

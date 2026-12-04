@@ -1,7 +1,7 @@
 use chrono::{Local, TimeZone};
 use clap::{Parser, Subcommand};
 use std::{thread, time::Duration};
-use wrapped::{db, github, recap, report, tracker, youtube};
+use wrapped::{db, github, recap, report, spotify, tracker, youtube};
 
 #[derive(Parser)]
 #[command(name = "wrapped", about = "Universal Wrapped, Stage 0: window tracker + GitHub connector")]
@@ -48,6 +48,22 @@ enum Cmd {
     /// YouTube watch history from a Google Takeout export
     #[command(subcommand)]
     Youtube(YoutubeCmd),
+    /// Spotify listening history from the privacy-data export
+    #[command(subcommand)]
+    Spotify(SpotifyCmd),
+}
+
+#[derive(Subcommand)]
+enum SpotifyCmd {
+    /// Import Streaming_History_Audio_*.json or StreamingHistory*.json (file or unzipped folder)
+    Import { path: String },
+    /// Summarize imported listening (plays under 30s count as skips and are left out)
+    Summary {
+        #[arg(long, default_value_t = 8)]
+        weeks: usize,
+        #[arg(long, default_value_t = 10)]
+        limit: usize,
+    },
 }
 
 #[derive(Subcommand)]
@@ -202,7 +218,63 @@ fn main() {
             } else {
                 println!("GitHub: not synced yet. Run: wrapped github sync");
             }
+            println!();
+            if r.sp_plays > 0 {
+                println!("Spotify: {}, {} listened", plural(r.sp_plays, "play"), report::fmt_duration(r.sp_ms / 1000));
+                for (i, (a, ms)) in r.sp_top_artists.iter().enumerate() {
+                    println!("{:>2}. {:<30} {}", i + 1, a, report::fmt_duration(ms / 1000));
+                }
+            } else {
+                println!("Spotify: nothing in this period (import with: wrapped spotify import <path>)");
+            }
+            println!();
+            if r.yt_videos > 0 {
+                println!("YouTube: {} watched", plural(r.yt_videos, "video"));
+                for (i, (c, n)) in r.yt_top_channels.iter().enumerate() {
+                    println!("{:>2}. {:<30} {}", i + 1, c, plural(*n, "video"));
+                }
+            } else {
+                println!("YouTube: nothing in this period (import with: wrapped youtube import <path>)");
+            }
         }
+        Cmd::Spotify(SpotifyCmd::Import { path }) => match spotify::import_path(&conn, &path) {
+            Ok(s) => {
+                println!("Imported Spotify history from {} file(s).", s.files);
+                println!("  {} entries read, {} new, {} skipped (podcasts or unreadable)", s.rows_seen, s.inserted, s.skipped);
+                if let (Some(a), Some(b)) = (&s.first, &s.last) {
+                    println!("  range: {} .. {}", a, b);
+                }
+            }
+            Err(e) => {
+                eprintln!("import failed: {}", e);
+                std::process::exit(1);
+            }
+        },
+        Cmd::Spotify(SpotifyCmd::Summary { weeks, limit }) => match spotify::summary(&conn, weeks, limit) {
+            Ok(s) if s.plays == 0 => println!("No Spotify data yet. Run: wrapped spotify import <path>"),
+            Ok(s) => {
+                println!("Spotify: {} plays, {} listened", s.plays, report::fmt_duration(s.total_ms / 1000));
+                println!();
+                println!("Top artists (by time):");
+                for (i, (a, ms)) in s.top_artists.iter().enumerate() {
+                    println!("{:>2}. {:<30} {}", i + 1, a, report::fmt_duration(ms / 1000));
+                }
+                println!();
+                println!("Top tracks (by plays):");
+                for (i, (t, a, n)) in s.top_tracks.iter().enumerate() {
+                    println!("{:>2}. {} - {} ({})", i + 1, t, a, plural(*n, "play"));
+                }
+                println!();
+                println!("By week:");
+                for (w, ms) in &s.weeks {
+                    println!("  {}  {}", w, report::fmt_duration(ms / 1000));
+                }
+            }
+            Err(e) => {
+                eprintln!("query failed: {}", e);
+                std::process::exit(1);
+            }
+        },
         Cmd::Youtube(YoutubeCmd::Import { path }) => match youtube::import_path(&conn, &path) {
             Ok(s) => {
                 println!("Imported YouTube history from {} file(s).", s.files);
