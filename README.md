@@ -168,3 +168,7 @@ To rebuild after pulling: `cargo build --release` (the slideshow is already buil
 ## Stats pages
 
 The Stats view (button in the slideshow and dashboard headers) has one page per source: Spotify, YouTube, GitHub and Screen time, each in its own palette. Same layout on each: period chips (Today to All time), KPI strip, ranked table with tabs, by-hour and by-weekday panels, a 26-week heatmap, a recent rail, and the same period in the other sources. Only real data is shown. Each page lists what its source cannot provide (for example YouTube has no watch time, Spotify's export has no genre). API: `/api/stats?source=spotify|youtube|github|screen&period=today|week|month|lastmonth|4weeks|6months|year|all`.
+
+## Why no Spotify / YouTube API sync
+- Spotify: the Web API only returns the last 50 plays, and since Feb 2026 a new developer app only works if its owner has Spotify Premium. The export import is the supported route (checked Dec 2026: https://developer.spotify.com/documentation/web-api/reference/get-recently-played and https://developer.spotify.com/documentation/web-api/concepts/quota-modes).
+- YouTube: Google removed watch history from the Data API in 2016. Takeout is the only route (https://developers.google.com/youtube/data/revision_history).
