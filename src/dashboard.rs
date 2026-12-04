@@ -43,7 +43,8 @@ pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value
             "top_repos": pairs(&r.top_repos),
             "languages": pairs(&r.languages),
         },
-        "spotify": { "plays": r.sp_plays, "ms": r.sp_ms, "top_artists": pairs(&r.sp_top_artists) },
+        "spotify": { "plays": r.sp_plays, "ms": r.sp_ms, "top_artists": pairs(&r.sp_top_artists),
+            "top_tracks": r.sp_top_tracks.iter().map(|(t, a, n)| json!({"name": t, "artist": a, "value": n})).collect::<Vec<_>>() },
         "youtube": { "videos": r.yt_videos, "top_channels": pairs(&r.yt_top_channels) },
     }))
 }
@@ -63,6 +64,7 @@ fn parse_scope(query: &str) -> Result<Scope, String> {
     match scope.as_str() {
         "week" => Ok(Scope::ThisWeek),
         "lastweek" => Ok(Scope::LastWeek),
+        "year" => Ok(Scope::Year),
         "month" => {
             if month.is_empty() {
                 return Ok(Scope::Month(None));

@@ -13,6 +13,8 @@ pub enum Scope {
     LastWeek,
     /// A calendar month. None = current month to date.
     Month(Option<(i32, u32)>),
+    /// Current calendar year, January 1 up to now.
+    Year,
 }
 
 pub struct Recap {
@@ -38,6 +40,8 @@ pub struct Recap {
     pub sp_ms: i64,
     /// (artist, ms) in the period
     pub sp_top_artists: Vec<(String, i64)>,
+    /// (track, artist, plays) in the period
+    pub sp_top_tracks: Vec<(String, String, i64)>,
 }
 
 /// Monday 00:00 local of the ISO week containing `d`.
@@ -91,6 +95,12 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
                 next,
                 format!("Week {}-W{:02} ({} to {})", w.year(), w.week(), fmt_day(monday), fmt_day(next - Duration::days(1))),
             )
+        }
+        Scope::Year => {
+            let y = today.year();
+            let start = NaiveDate::from_ymd_opt(y, 1, 1).unwrap();
+            let end = NaiveDate::from_ymd_opt(y + 1, 1, 1).unwrap();
+            (start, end, format!("Year {} ({} to {}, so far)", y, fmt_day(start), fmt_day(today)))
         }
         Scope::Month(ym) => {
             let (y, m) = ym.unwrap_or_else(|| (today.year(), today.month()));
@@ -160,6 +170,15 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
         .query_map(params![from_s, to_s, min_ms, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
 
+    let mut stmt = conn.prepare(
+        "SELECT track, artist, COUNT(*) FROM spotify_plays
+         WHERE ended_at >= ?1 AND ended_at < ?2 AND ms_played >= ?3 AND track <> ''
+         GROUP BY track, artist ORDER BY 3 DESC, SUM(ms_played) DESC, 1 LIMIT ?4",
+    )?;
+    let sp_top_tracks: Vec<(String, String, i64)> = stmt
+        .query_map(params![from_s, to_s, min_ms, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+        .collect::<Result<_, _>>()?;
+
     Ok(Recap {
         label,
         from_ts,
@@ -177,6 +196,7 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
         sp_plays,
         sp_ms,
         sp_top_artists,
+        sp_top_tracks,
     })
 }
 

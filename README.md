@@ -158,3 +158,9 @@ If the Tauri build fails, `wrapped dashboard` still gives the same UI in your br
 ## Which database file is used
 
 All commands, the dashboard and the desktop app pick the file in this order: `--db PATH`, the `WRAPPED_DB` environment variable, `wrapped.db` in the current folder if it exists, a `wrapped.db` in a parent folder of the program (so `src-tauri\target\release\wrapped-desktop.exe` finds the one in the project folder), else a new `wrapped.db` in the current folder. The dashboard and desktop app show the exact file and its row counts in the footer. If every card is empty, check that footer first: a wrong or empty file path is the usual reason. To force one file for good: `setx WRAPPED_DB "C:\full\path\wrapped.db"` (then open a new PowerShell).
+
+## Wrapped slideshow
+
+`wrapped dashboard` and the desktop app now open on a full-screen "Wrapped" slideshow (click right/left side, arrow keys or Space, swipe; the top bar picks This week / Last week / This month / This year; "Dashboard" opens the card view, Esc too). Slides: intro, screen time, top apps, Spotify minutes, top artist, top track, YouTube, GitHub, summary. A source with no data in the period gets no slide, and the last slide says which ones were skipped. Honesty notes are on the slides: screen time is sampled (measured), Spotify minutes are measured from the export, YouTube is a video count only (Takeout has no watch time).
+
+To rebuild after pulling: `cargo build --release` (the slideshow is already built into `assets/index.html`). For the desktop app: `cd src-tauri` then `cargo tauri build`.

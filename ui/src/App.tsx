@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Item, Recap, Scope } from "./types";
+import Wrapped from "./Wrapped";
 
 function fmtDur(s: number): string {
   s = Math.round(s);
@@ -38,12 +39,13 @@ function Card({ title, big, children }: { title: string; big: string; children: 
   );
 }
 
-const TABS: [Scope, string][] = [["week", "This week"], ["lastweek", "Last week"], ["month", "This month"]];
+const TABS: [Scope, string][] = [["week", "This week"], ["lastweek", "Last week"], ["month", "This month"], ["year", "This year"]];
 
 export default function App() {
-  const [scope, setScope] = useState<Scope>("week");
+  const [scope, setScope] = useState<Scope>(() => (/scope=(week|lastweek|month|year)/.exec(location.hash)?.[1] as Scope) || "week");
   const [data, setData] = useState<Recap | null>(null);
   const [err, setErr] = useState("");
+  const [view, setView] = useState<"wrapped" | "dashboard">("wrapped");
 
   useEffect(() => {
     setErr("");
@@ -53,11 +55,16 @@ export default function App() {
       .catch((e: Error) => setErr(`Could not load: ${e.message}`));
   }, [scope]);
 
+  if (view === "wrapped") {
+    return <Wrapped data={data} err={err} scope={scope} setScope={setScope} tabs={TABS} onDashboard={() => setView("dashboard")} />;
+  }
+
   return (
     <>
       <header>
         <h1>Universal Wrapped</h1>
         <div className="tabs">
+          <button className="wrapped-btn" onClick={() => setView("wrapped")}>Wrapped</button>
           {TABS.map(([s, label]) => (
             <button key={s} className={s === scope ? "on" : ""} onClick={() => setScope(s)}>{label}</button>
           ))}
