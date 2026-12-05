@@ -37,12 +37,21 @@ jobs:
         run: cargo install tauri-cli --version "^2" --locked
       - name: Build desktop app and installers
         working-directory: src-tauri
+        shell: pwsh
         env:
-          # Signs the updater bundle. Without the secret the build still runs, but no update
-          # can be installed, so the collect step fails loudly instead of shipping a dead updater.
+          # Signs the updater bundle when it exists. While the secret is not set, the build runs
+          # without the updater bundle instead of failing: an unsigned build is still a build
+          # worth testing, it just cannot update itself.
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: cargo tauri build
+        run: |
+          if ($env:TAURI_SIGNING_PRIVATE_KEY) {
+            Write-Host "Signing key present: building with the updater bundle."
+            cargo tauri build
+          } else {
+            Write-Warning "TAURI_SIGNING_PRIVATE_KEY is not set, so this build has no updater bundle and auto-update stays off. A tagged release will fail until the secret exists."
+            cargo tauri build --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          }
       - name: Collect files
         shell: pwsh
         run: |
@@ -55,17 +64,26 @@ jobs:
           # Updater: the signed bundle, its signature, and the manifest the app reads at startup.
           $sig = Get-ChildItem src-tauri\target\release\bundle -Recurse -Include *.nsis.zip.sig | Select-Object -First 1
           $zip = Get-ChildItem src-tauri\target\release\bundle -Recurse -Include *.nsis.zip | Select-Object -First 1
-          if (-not $sig -or -not $zip) { Write-Error "No signed updater bundle. Is TAURI_SIGNING_PRIVATE_KEY set in the repo secrets?" }
-          Copy-Item $zip.FullName out\
-          $ver = (Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).version
-          $base = "https://github.com/${{ github.repository }}/releases/download/${{ inputs.release_tag }}"
-          $manifest = [ordered]@{
-            version   = $ver
-            notes     = "Signed build from ${{ github.sha }}"
-            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-            platforms = @{ "windows-x86_64" = @{ signature = (Get-Content $sig.FullName -Raw).Trim(); url = "$base/$($zip.Name)" } }
+          $tag = "${{ inputs.release_tag }}"
+          if (-not $sig -or -not $zip) {
+            # A build without the signing secret is still worth testing, so it is only an error
+            # when the build is going to a release: a release must be able to update itself.
+            if ($tag -ne "") {
+              Write-Error "No signed updater bundle, and this build is going to release $tag. Set TAURI_SIGNING_PRIVATE_KEY in the repo secrets."
+            }
+            Write-Warning "No updater bundle in this build: auto-update is off until TAURI_SIGNING_PRIVATE_KEY exists. No latest.json was written."
+          } else {
+            Copy-Item $zip.FullName out\
+            $ver = (Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).version
+            $base = "https://github.com/${{ github.repository }}/releases/download/$tag"
+            $manifest = [ordered]@{
+              version   = $ver
+              notes     = "Signed build from ${{ github.sha }}"
+              pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              platforms = @{ "windows-x86_64" = @{ signature = (Get-Content $sig.FullName -Raw).Trim(); url = "$base/$($zip.Name)" } }
+            }
+            $manifest | ConvertTo-Json -Depth 5 | Set-Content out\latest.json -Encoding utf8
           }
-          $manifest | ConvertTo-Json -Depth 5 | Set-Content out\latest.json -Encoding utf8
           Get-ChildItem out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
