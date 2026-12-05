@@ -129,13 +129,28 @@ export const fmtN = (n: number) => Math.round(n).toLocaleString("en-US");
 export const plural = (n: number, w: string) => `${fmtN(n)} ${w}${Math.round(n) === 1 ? "" : "s"}`;
 
 export function dur(ms: number): { big: string; small: string } {
+  const secs = Math.round(ms / 1000);
+  // Under a minute the seconds are the honest number: 40 seconds printed as "1m" overstates it.
+  if (secs < 60) {
+    if (locale() === "ar") {
+      const noun = secs === 1 ? "ثانية" : secs === 2 ? "ثانيتين" : secs >= 3 && secs <= 10 ? "ثواني" : "ثانية";
+      return secs === 2 ? { big: "", small: noun } : { big: String(secs), small: noun };
+    }
+    return { big: String(secs), small: "s" };
+  }
   const m = Math.round(ms / 60000), h = Math.floor(m / 60);
   if (locale() === "ar") {
     // A unit is a word, not a letter: a person reads 3 دقايق, and the noun follows the count.
     const mins = (n: number) => (n === 1 ? "دقيقة" : n === 2 ? "دقيقتين" : n >= 3 && n <= 10 ? "دقايق" : "دقيقة");
-    return h > 0
-      ? { big: String(h), small: `س ${String(m % 60).padStart(2, "0")} ${mins(m % 60)}` }
-      : { big: String(m), small: mins(m) };
+    if (h > 0) {
+      const hours = h === 1 ? "ساعة" : h === 2 ? "ساعتين" : "ساعات";
+      const rest = m % 60;
+      const tail = rest === 0 ? hours : `${hours} و${String(rest).padStart(2, "0")} ${mins(rest)}`;
+      // ساعتين already carries the two, so the digit would read "2 ساعتين".
+      return { big: h <= 2 ? "" : String(h), small: tail };
+    }
+    // دقيقة and دقيقتين already carry the count.
+    return { big: m <= 2 ? "" : String(m), small: mins(m) };
   }
   return h > 0 ? { big: String(h), small: `h ${String(m % 60).padStart(2, "0")}m` } : { big: String(m), small: "m" };
 }
