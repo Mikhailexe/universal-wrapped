@@ -195,29 +195,38 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             created_at TEXT NOT NULL
         );",
     )?;
-    // Same treatment for samples: rows imported from ActivityWatch are marked so they can be
-    // replaced on a re-import and told apart from what this app recorded itself.
-    let has_sample_source: bool = conn
-        .query_row("SELECT COUNT(*) FROM pragma_table_info('samples') WHERE name='source'", [], |r| r.get::<_, i64>(0))
-        .map(|n| n > 0)?;
-    if !has_sample_source {
-        conn.execute_batch("ALTER TABLE samples ADD COLUMN source TEXT NOT NULL DEFAULT 'live';")?;
-    }
-    // 'live' = recorded by the local tracker, 'export' = from a Spotify export (older rows too).
-    let has_source: bool = conn
-        .query_row("SELECT COUNT(*) FROM pragma_table_info('spotify_plays') WHERE name='source'", [], |r| r.get::<_, i64>(0))
-        .map(|n| n > 0)?;
-    if !has_source {
-        conn.execute_batch("ALTER TABLE spotify_plays ADD COLUMN source TEXT NOT NULL DEFAULT 'export';")?;
-    }
-    // Same treatment for YouTube: 'live' = recorded from the media session, 'export' = Takeout.
-    let has_yt_source: bool = conn
-        .query_row("SELECT COUNT(*) FROM pragma_table_info('youtube_watches') WHERE name='source'", [], |r| r.get::<_, i64>(0))
-        .map(|n| n > 0)?;
-    if !has_yt_source {
-        conn.execute_batch("ALTER TABLE youtube_watches ADD COLUMN source TEXT NOT NULL DEFAULT 'export';")?;
+    // Columns added after the first release. A fresh file gets them here; an older file gets them
+    // by ALTER, which SQLite cannot make conditional, so the check and the change must not race
+    // with another thread or another process opening the same file.
+    {
+        let _guard = SCHEMA_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        // Rows imported from ActivityWatch are marked so a re-import can replace them and they can
+        // be told apart from what this app recorded itself.
+        add_column_if_missing(conn, "samples", "source", "TEXT NOT NULL DEFAULT 'live'")?;
+        // 'live' = recorded by the local tracker, 'export' = from a Spotify export (older rows too).
+        add_column_if_missing(conn, "spotify_plays", "source", "TEXT NOT NULL DEFAULT 'export'")?;
+        // 'live' = recorded from the media session, 'export' = Takeout.
+        add_column_if_missing(conn, "youtube_watches", "source", "TEXT NOT NULL DEFAULT 'export'")?;
     }
     Ok(())
+}
+
+/// Serializes the schema work in `init` inside this process.
+static SCHEMA_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Adds a column only when it is not there yet, and treats "duplicate column name" as success:
+/// another process may have added it between the check and the ALTER, which is not a failure.
+fn add_column_if_missing(conn: &Connection, table: &str, column: &str, decl: &str) -> rusqlite::Result<()> {
+    let sql = format!("SELECT COUNT(*) FROM pragma_table_info('{}') WHERE name=?1", table);
+    let has: bool = conn.query_row(&sql, [column], |r| r.get::<_, i64>(0)).map(|n| n > 0)?;
+    if has {
+        return Ok(());
+    }
+    match conn.execute_batch(&format!("ALTER TABLE {} ADD COLUMN {} {}", table, column, decl)) {
+        Ok(()) => Ok(()),
+        Err(e) if e.to_string().contains("duplicate column name") => Ok(()),
+        Err(e) => Err(e),
+    }
 }
 
 pub fn insert_sample(conn: &Connection, ts: i64, app: &str, title: &str) -> rusqlite::Result<()> {
