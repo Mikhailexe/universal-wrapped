@@ -314,6 +314,15 @@ const EN = {
   "data.footImports": "Read once, written into the database. The raw copies stay in the imports folder until you delete them here.",
   "data.footMissingLb": "Not available",
   "data.footMissing": "YouTube watch time, app time before tracking, other devices.",
+  "tracker.tracking": "tracking",
+  "tracker.notRunning": "tracker not running",
+  "tracker.stopped": "tracker stopped: {reason}",
+  "tracker.problem": "tracker problem",
+  "tracker.problemReason": "tracker problem: {reason}",
+  "tracker.idle": "idle, not recording",
+  "tracker.noData": "no data for {n} min",
+  "tracker.lastWrite": "last write {n} min ago",
+  "tracker.music": "music: {err}",
 };
 
 const AR: Record<keyof typeof EN, string> = {
@@ -616,6 +625,15 @@ const AR: Record<keyof typeof EN, string> = {
   "data.footImports": "بتتقري مرة واحدة، وبتتكتب في قاعدة البيانات. النسخ الأصلية بتفضل في فولدر الـimports لحد ما تمسحها من هنا.",
   "data.footMissingLb": "مش متاح",
   "data.footMissing": "وقت مشاهدة YouTube، ووقت التطبيقات قبل التتبع، والأجهزة التانية.",
+  "tracker.tracking": "بيتتبع",
+  "tracker.notRunning": "التراكر مش شغّال",
+  "tracker.stopped": "التراكر وقف: {reason}",
+  "tracker.problem": "في مشكلة في التراكر",
+  "tracker.problemReason": "مشكلة في التراكر: {reason}",
+  "tracker.idle": "مفيش نشاط، مش بيتسجل",
+  "tracker.noData": "مفيش بيانات من {n} دقيقة",
+  "tracker.lastWrite": "آخر تسجيل من {n} دقيقة",
+  "tracker.music": "الموسيقى: {err}",
 };
 
 export type Key = keyof typeof EN;

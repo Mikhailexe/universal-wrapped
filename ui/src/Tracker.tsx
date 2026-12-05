@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { t, tf } from "./i18n";
 
 type Status = {
   running: boolean;
@@ -28,27 +29,27 @@ export default function TrackerPill() {
   if (!s) return null;
 
   const ago = s.last_write_s_ago;
-  let text = "tracking";
+  let text = t("tracker.tracking");
   let tone: "ok" | "warn" | "bad" = "ok";
   /* A stopped tracker says why in plain words, because that is the failure he could hit and not
      understand: the database file could not be opened or written. */
   if (!s.running) {
-    text = s.reason ? `tracker stopped: ${s.reason}` : "tracker not running";
+    text = s.reason ? tf("tracker.stopped", { reason: s.reason }) : t("tracker.notRunning");
     tone = "bad";
   } else if (s.db_error) {
-    text = s.reason ? `tracker problem: ${s.reason}` : "tracker problem";
+    text = s.reason ? tf("tracker.problemReason", { reason: s.reason }) : t("tracker.problem");
     tone = "bad";
   } else if (s.idle) {
-    text = "idle, not recording";
+    text = t("tracker.idle");
     tone = "warn";
   } else if (ago !== null && ago > 600) {
-    text = `no data for ${Math.round(ago / 60)} min`;
+    text = tf("tracker.noData", { n: Math.round(ago / 60) });
     tone = "bad";
   } else if (ago !== null && ago > 120) {
-    text = `last write ${Math.round(ago / 60)} min ago`;
+    text = tf("tracker.lastWrite", { n: Math.round(ago / 60) });
     tone = "warn";
   }
-  const detail = [s.line, s.db_error, s.music_error ? `music: ${s.music_error}` : ""].filter(Boolean).join(" · ");
+  const detail = [s.line, s.db_error, s.music_error ? tf("tracker.music", { err: s.music_error }) : ""].filter(Boolean).join(" · ");
   return (
     <div className={`t-pill ${tone}`} title={detail}>
       <i />
