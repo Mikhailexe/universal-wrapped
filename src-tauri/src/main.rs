@@ -7,15 +7,12 @@
 // parent folder of the exe. The window footer shows the exact file in use.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::net::{TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 use tauri_plugin_updater::UpdaterExt;
-
-/// Second launches knock on this port to wake the first one, then exit.
-const WAKE_PORT: u16 = 8788;
 
 fn show_main(app: &AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
@@ -29,11 +26,10 @@ fn main() {
     // Only one copy: a second double-click just brings the first window back. If some other
     // program holds the wake port, that is not another copy, so keep running instead of
     // exiting without a window.
-    let wake = match TcpListener::bind(("127.0.0.1", WAKE_PORT)) {
+    let wake = match TcpListener::bind(("127.0.0.1", wrapped::wake::PORT)) {
         Ok(l) => Some(l),
         Err(_) => {
-            let addr = SocketAddr::from(([127, 0, 0, 1], WAKE_PORT));
-            if TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok() {
+            if wrapped::wake::knock() {
                 return;
             }
             None
@@ -43,17 +39,18 @@ fn main() {
 
     let db_path = wrapped::db::resolve_path_desktop();
 
-    // Dashboard server. The port is picked by the OS and the socket is handed to the server, so the
-    // window can only ever show our own server: a fixed port that another program already holds
-    // would otherwise open that program's page. A failure is kept for the tray tooltip, because a
-    // Windows app has no console to print it to.
+    // Dashboard server. The browser extension finds this app by probing 127.0.0.1:8787-8800, so the
+    // app takes the first free port in that range and the OS picks one only when all of them are
+    // taken. The socket is handed to the server, so the window can only ever show our own server: a
+    // bind that succeeds is ours, and one that fails moves on to the next port. A failure is kept
+    // for the tray tooltip, because a Windows app has no console to print it to.
     let mut note = String::new();
     if let Err(e) = wrapped::db::open(&db_path) {
         note = format!("database: {}", e);
     }
     let mut listener = None;
     for _ in 0..5 {
-        match TcpListener::bind(("127.0.0.1", 0)) {
+        match wrapped::dashboard::bind_extension_visible() {
             Ok(l) => {
                 listener = Some(l);
                 break;
@@ -122,13 +119,12 @@ fn main() {
                 }
             });
 
+            // Only a real second launch raises the window: the knock carries a marker, and every
+            // other connection (a browser extension probing for the app, a port scanner) is closed
+            // without touching the window.
             if let Some(wake) = wake {
                 let handle = app.handle().clone();
-                std::thread::spawn(move || {
-                    for _ in wake.incoming().flatten() {
-                        show_main(&handle);
-                    }
-                });
+                std::thread::spawn(move || wrapped::wake::serve(wake, move || show_main(&handle)));
             }
 
             let open_i = MenuItem::with_id(app, "open", "Open Universal Wrapped", true, None::<&str>)?;

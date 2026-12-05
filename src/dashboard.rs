@@ -9,8 +9,19 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicU16, Ordering};
 
 use crate::recap::{self, Scope};
+
+/// The ports the browser extension probes, in order, when it looks for this app. The desktop app
+/// takes the first free one of these so the extension can find it without being told a port.
+/// `wrapped dashboard` defaults to the first of them.
+pub const EXT_PORT_FIRST: u16 = 8787;
+pub const EXT_PORT_LAST: u16 = 8800;
+
+/// The port this process is actually serving on, so `/api/info` can tell the page and the user
+/// where the extension should look. Zero until a server has been handed a socket.
+static SERVING_PORT: AtomicU16 = AtomicU16::new(0);
 
 const PAGE: &str = include_str!("../assets/index.html");
 
@@ -67,6 +78,8 @@ fn db_info(conn: &Connection) -> Value {
         // The extension looks for this marker when it probes for the app's port.
         "app": "universal-wrapped",
         "api": 1,
+        // Shown on the Data page so a person can type it into the extension if a probe ever misses.
+        "port": SERVING_PORT.load(Ordering::Relaxed),
         "db": {
         "path": path,
         "samples": count("SELECT COUNT(*) FROM samples"),
@@ -120,7 +133,12 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
     match path {
         "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
         "/api/info" => ("200 OK", "application/json; charset=utf-8", db_info(conn).to_string()),
-        "/api/sites" => ("200 OK", "application/json; charset=utf-8", crate::sites::json(conn).to_string()),
+        "/api/sites" => {
+            // The port rides along so the page can tell a person where the extension should look.
+            let mut v = crate::sites::json(conn);
+            v["port"] = json!(SERVING_PORT.load(Ordering::Relaxed));
+            ("200 OK", "application/json; charset=utf-8", v.to_string())
+        }
         // ActivityWatch: is the local app running, and how much history has been imported from it.
         "/api/activitywatch" => (
             "200 OK",
@@ -515,6 +533,21 @@ X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\
     respond(&mut s, status, ctype, &body);
 }
 
+/// Binds a listener the browser extension can find: the first free port in its probe range, so a
+/// normal install needs no port typed anywhere. Only when every port in the range is taken does it
+/// fall back to a port the OS picks; the page then shows that port and the extension can be told it.
+/// A bind that succeeds is ours, so the window can still never show another program's page.
+pub fn bind_extension_visible() -> Result<TcpListener, std::io::Error> {
+    let mut last: Option<std::io::Error> = None;
+    for p in EXT_PORT_FIRST..=EXT_PORT_LAST {
+        match TcpListener::bind(("127.0.0.1", p)) {
+            Ok(l) => return Ok(l),
+            Err(e) => last = Some(e),
+        }
+    }
+    TcpListener::bind(("127.0.0.1", 0)).map_err(|e| last.unwrap_or(e))
+}
+
 /// Opens the database file and serves it on `port` (used by `wrapped dashboard`).
 pub fn serve_path(db_path: &str, port: u16) -> Result<(), String> {
     // Fail early if the file cannot be opened, with a message a person can act on.
@@ -538,6 +571,9 @@ pub fn serve_path(db_path: &str, port: u16) -> Result<(), String> {
 /// Every request gets its own connection on its own thread, so a big import does not freeze the
 /// page (SQLite WAL lets readers continue).
 pub fn serve_listener(listener: TcpListener, db_path: &str) -> Result<(), String> {
+    if let Ok(addr) = listener.local_addr() {
+        SERVING_PORT.store(addr.port(), Ordering::Relaxed);
+    }
     // GitHub keeps itself up to date while the app is open: there is no push channel to receive.
     crate::autosync::spawn_once(db_path);
     // Icons for tracked sites that have none yet: at start, then every six hours. This is what makes
@@ -684,8 +720,42 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(25));
         }
         let _ = std::fs::remove_file(&db);
-        assert!(reply.starts_with("HTTP/1.1 200 OK"), "no answer on port {}: {:?}", port, &reply[..reply.len().min(120)]);
+        assert!(reply.starts_with("HTTP/1.1 200 OK"), "no answer on port {}: {:?}", port, &reply[..reply.len().min(400)]);
         assert!(reply.contains("\"db\""));
+        // The page needs the real port to tell a person what to type if a probe ever misses.
+        assert!(reply.contains("\"port\""), "{}: {:?}", port, &reply[..reply.len().min(400)]);
+    }
+
+    /// The app and the extension have to agree on the range, or the extension never finds the app.
+    #[test]
+    fn extension_probe_range_matches_the_app() {
+        let js = include_str!("../extension/background.js");
+        assert_eq!(EXT_PORT_FIRST, 8787);
+        assert_eq!(EXT_PORT_LAST, 8800);
+        assert!(js.contains("8787 + i"), "extension probe start changed; keep EXT_PORT_FIRST in step");
+        assert!(
+            js.contains(&format!("length: {}", EXT_PORT_LAST - EXT_PORT_FIRST + 1)),
+            "extension probe count changed; keep EXT_PORT_LAST in step"
+        );
+    }
+
+    /// A normal install must land on a port the extension probes, without anyone typing a port.
+    #[test]
+    fn bind_extension_visible_lands_in_the_extension_range() {
+        let l = bind_extension_visible().unwrap();
+        let port = l.local_addr().unwrap().port();
+        assert!(
+            (EXT_PORT_FIRST..=EXT_PORT_LAST).contains(&port),
+            "picked {} which is outside the range the extension probes",
+            port
+        );
+    }
+
+    #[test]
+    fn info_reports_the_port_it_serves() {
+        let v = db_info(&mem());
+        assert_eq!(v["app"], "universal-wrapped");
+        assert!(v.get("port").and_then(|p| p.as_u64()).is_some(), "{}", v);
     }
 
     #[test]

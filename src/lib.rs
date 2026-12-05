@@ -18,4 +18,5 @@ pub mod spotify;
 pub mod stats;
 pub mod tracker;
 pub mod util;
+pub mod wake;
 pub mod youtube;

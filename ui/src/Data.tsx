@@ -195,7 +195,7 @@ function AppNames() {
 }
 
 type Site = { host: string; name: string; color: string; today_minutes: number; week_minutes: number; last_seen_s_ago: number | null; has_icon?: boolean; icon_at?: string | null };
-type SiteData = { sites: Site[]; seen: { host: string; week_minutes: number }[]; extension_reports: number };
+type SiteData = { sites: Site[]; seen: { host: string; week_minutes: number }[]; extension_reports: number; port?: number };
 
 function Sites() {
   const [d, setD] = useState<SiteData | null>(null);
@@ -255,6 +255,12 @@ function Sites() {
           Developer mode, choose Load unpacked and pick the unzipped folder. Plain files, no build step, no store account. It sends
           the site you have in front to this app on this PC and nowhere else.
         </p>
+        {d && d.port ? (
+          <p style={{ margin: "6px 0 0" }}>
+            This app answers the extension on port <code>{d.port}</code>. The extension finds it on its own; if it ever says it cannot,
+            type that port in the extension's popup and press Save port.
+          </p>
+        ) : null}
       </div>
       {sites.map((s) => (
         <div className="p-listrow" key={s.host}>

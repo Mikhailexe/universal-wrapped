@@ -16,7 +16,7 @@ Works in Chrome, Edge, Brave, Vivaldi, Opera, Chromium and other Chromium forks.
 3. Click **Load unpacked** and pick this folder (the one with `manifest.json` in it).
 4. Pin the extension (puzzle-piece icon > pin), then click its icon. It should say **Connected to the app on port NNNN**.
    - "Not connected" means the Universal Wrapped desktop app is not running. Start it and press **Check now**.
-   - If the app shows a port outside 8787-8800, type that port in the box and press **Save port**.
+   - The app takes the first free port in 8787-8800, which is exactly the range this extension looks at, so there is normally nothing to type. The app shows the port it is on, on its Data page; if that ever reads outside the range (only when every port in it is busy), type that number in the box and press **Save port**.
 
 You install it once per browser profile. After a browser update it keeps working; after reloading the extension the app finds it again on its own.
 
