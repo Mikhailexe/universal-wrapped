@@ -33,6 +33,7 @@ struct Cur {
     ms: i64,
     last_ts: i64,
     last_play_ts: i64,
+    playing: bool,
     stored_key: Option<String>, // ended_at of the row already written for this listen
 }
 
@@ -69,16 +70,20 @@ impl Session {
                 ms: 0,
                 last_ts: ts,
                 last_play_ts: ts,
+                playing: s.playing,
                 stored_key: None,
             });
         }
         let c = self.cur.as_mut()?;
         let s = snap?;
         let dt = (ts - c.last_ts).clamp(0, MAX_GAP_S);
+        let was_playing = c.playing;
         c.last_ts = ts;
+        c.playing = s.playing;
         if s.playing {
-            // count the interval that just ended only if the track was already known (same) and playing now
-            if same {
+            // Count the interval that just ended only if the previous sample was playing too:
+            // coming back from a pause must not add the paused minutes to the listen.
+            if same && was_playing {
                 c.ms += dt * 1000;
             }
             c.last_play_ts = ts;
@@ -89,7 +94,8 @@ impl Session {
         let ended_at = recap::rfc3339_utc(c.last_play_ts);
         let replace = c.stored_key.clone();
         if replace.as_deref() == Some(ended_at.as_str()) {
-            // nothing new (paused): row is already current except for ms
+            // Paused: nothing has changed since the row was last written, so do not rewrite it.
+            return None;
         }
         c.stored_key = Some(ended_at.clone());
         Some(Write {
@@ -210,6 +216,24 @@ mod tests {
             assert!(s.observe(t * 5, Some(&ad)).is_none());
         }
         assert!(s.observe(200, None).is_none());
+    }
+
+    #[test]
+    fn pause_writes_nothing_and_resume_does_not_add_the_pause() {
+        let mut s = Session::default();
+        for i in 0..=3 {
+            assert!(s.observe(i * 5, Some(&snap("T", true))).is_none()); // 15 s
+        }
+        // paused for minutes: no write at all (no delete+insert every sample), still 15 s
+        for t in [20, 60, 300] {
+            assert!(s.observe(t, Some(&snap("T", false))).is_none());
+        }
+        // resume: the paused minutes are not listening
+        assert!(s.observe(305, Some(&snap("T", true))).is_none());
+        let w = s.observe(320, Some(&snap("T", true))).unwrap(); // 15 + 15 s
+        assert_eq!(w.play.ms, 30_000);
+        // and once stored, a paused sample does not rewrite the row
+        assert!(s.observe(325, Some(&snap("T", false))).is_none());
     }
 
     #[test]

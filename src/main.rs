@@ -247,11 +247,35 @@ fn main() {
             }
         }
         Cmd::Dashboard { port, no_open } => {
+            // Bind before opening the browser: if another program already holds the port, the
+            // browser must not open that program's page. A busy port moves to the next free one
+            // and the address actually used is printed.
+            let mut listener = None;
+            let mut used = port;
+            for candidate in [port, port.saturating_add(1), port.saturating_add(2), port.saturating_add(3), 0] {
+                match std::net::TcpListener::bind(("127.0.0.1", candidate)) {
+                    Ok(l) => {
+                        used = l.local_addr().map(|a| a.port()).unwrap_or(candidate);
+                        listener = Some(l);
+                        break;
+                    }
+                    Err(e) => {
+                        if candidate == port {
+                            println!("Port {} is busy ({}).", port, e);
+                        }
+                    }
+                }
+            }
+            let Some(listener) = listener else {
+                eprintln!("Cannot start the dashboard server on 127.0.0.1:{}.", port);
+                std::process::exit(1);
+            };
+            let url = format!("http://127.0.0.1:{}", used);
+            println!("Dashboard: {}  (Ctrl+C to stop)", url);
             if !no_open && cfg!(windows) {
-                let url = format!("http://127.0.0.1:{}", port);
                 let _ = std::process::Command::new("cmd").args(["/C", "start", "", &url]).spawn();
             }
-            if let Err(e) = dashboard::serve(&conn, port, None) {
+            if let Err(e) = dashboard::serve_listener(listener, &db_path) {
                 eprintln!("{}", e);
                 std::process::exit(1);
             }

@@ -7,13 +7,12 @@
 // parent folder of the exe. The window footer shows the exact file in use.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
 
-const PORT: u16 = 8787;
 /// Second launches knock on this port to wake the first one, then exit.
 const WAKE_PORT: u16 = 8788;
 
@@ -26,25 +25,54 @@ fn show_main(app: &AppHandle) {
 }
 
 fn main() {
-    // Only one copy: a second double-click just brings the first window back.
+    // Only one copy: a second double-click just brings the first window back. If some other
+    // program holds the wake port, that is not another copy, so keep running instead of
+    // exiting without a window.
     let wake = match TcpListener::bind(("127.0.0.1", WAKE_PORT)) {
-        Ok(l) => l,
+        Ok(l) => Some(l),
         Err(_) => {
-            let _ = TcpStream::connect(("127.0.0.1", WAKE_PORT));
-            return;
+            let addr = SocketAddr::from(([127, 0, 0, 1], WAKE_PORT));
+            if TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok() {
+                return;
+            }
+            None
         }
     };
     let minimized = std::env::args().any(|a| a == "--minimized");
 
     let db_path = wrapped::db::resolve_path_desktop();
 
-    // Dashboard server.
-    let p = db_path.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = wrapped::dashboard::serve_path(&p, PORT) {
-            eprintln!("{}", e);
+    // Dashboard server. The port is picked by the OS and the socket is handed to the server, so the
+    // window can only ever show our own server: a fixed port that another program already holds
+    // would otherwise open that program's page. A failure is kept for the tray tooltip, because a
+    // Windows app has no console to print it to.
+    let mut note = String::new();
+    if let Err(e) = wrapped::db::open(&db_path) {
+        note = format!("database: {}", e);
+    }
+    let mut listener = None;
+    for _ in 0..5 {
+        match TcpListener::bind(("127.0.0.1", 0)) {
+            Ok(l) => {
+                listener = Some(l);
+                break;
+            }
+            Err(e) => {
+                note = format!("local server: {}", e);
+                std::thread::sleep(Duration::from_millis(200));
+            }
         }
-    });
+    }
+    let port = listener.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port());
+    if let Some(l) = listener.take() {
+        let p = db_path.clone();
+        std::thread::spawn(move || {
+            if let Err(e) = wrapped::dashboard::serve_listener(l, &p) {
+                eprintln!("{}", e);
+            }
+        });
+    }
+
     // Tracker: window samples + Spotify songs, every 5 s, no console output.
     let p = db_path.clone();
     std::thread::spawn(move || {
@@ -54,11 +82,14 @@ fn main() {
     });
 
     // Wait until the server accepts connections (max 5 s) before opening the window.
-    let start = Instant::now();
-    while TcpStream::connect(("127.0.0.1", PORT)).is_err() && start.elapsed() < Duration::from_secs(5) {
-        std::thread::sleep(Duration::from_millis(50));
+    if let Some(port) = port {
+        let start = Instant::now();
+        while TcpStream::connect(("127.0.0.1", port)).is_err() && start.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
+    let tooltip_note = note.clone();
     tauri::Builder::default()
         .on_window_event(|window, event| {
             // Close button hides to the tray; use the tray menu "Quit" to stop tracking.
@@ -68,19 +99,24 @@ fn main() {
             }
         })
         .setup(move |app| {
-            let url = format!("http://127.0.0.1:{}", PORT);
-            WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse().unwrap()))
-                .title("Universal Wrapped")
-                .inner_size(1100.0, 760.0)
-                .visible(!minimized)
-                .build()?;
+            // No port means no server of ours: show no window rather than someone else's page.
+            if let Some(port) = port {
+                let url = format!("http://127.0.0.1:{}", port);
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse().unwrap()))
+                    .title("Universal Wrapped")
+                    .inner_size(1100.0, 760.0)
+                    .visible(!minimized)
+                    .build()?;
+            }
 
-            let handle = app.handle().clone();
-            std::thread::spawn(move || {
-                for _ in wake.incoming().flatten() {
-                    show_main(&handle);
-                }
-            });
+            if let Some(wake) = wake {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    for _ in wake.incoming().flatten() {
+                        show_main(&handle);
+                    }
+                });
+            }
 
             let open_i = MenuItem::with_id(app, "open", "Open Universal Wrapped", true, None::<&str>)?;
             let auto_i = CheckMenuItem::with_id(app, "autostart", "Start with Windows", true, wrapped::autostart::is_enabled(), None::<&str>)?;
@@ -91,8 +127,13 @@ fn main() {
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
+            let first_tip = if tooltip_note.is_empty() {
+                "Universal Wrapped (starting)".to_string()
+            } else {
+                clip(format!("Universal Wrapped ({})", tooltip_note))
+            };
             let tray_icon = tray
-                .tooltip("Universal Wrapped (starting)")
+                .tooltip(&first_tip)
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
@@ -111,13 +152,24 @@ fn main() {
                     }
                 })
                 .build(app)?;
-            // Keep the tooltip honest: shows idle, or the error if the tracker cannot write.
+            // Keep the tooltip honest: the tracker state (idle, or the error if it cannot write),
+            // or the reason the dashboard server did not start.
             std::thread::spawn(move || loop {
-                let _ = tray_icon.set_tooltip(Some(wrapped::tracker::status_line()));
+                let line = if tooltip_note.is_empty() {
+                    wrapped::tracker::status_line()
+                } else {
+                    clip(format!("Universal Wrapped ({})", tooltip_note))
+                };
+                let _ = tray_icon.set_tooltip(Some(line));
                 std::thread::sleep(Duration::from_secs(10));
             });
             Ok(())
         })
         .run(tauri::generate_context!())
         .expect("error while running the desktop app");
+}
+
+/// Windows tooltips stop being readable after about 127 characters.
+fn clip(s: String) -> String {
+    s.chars().take(120).collect()
 }

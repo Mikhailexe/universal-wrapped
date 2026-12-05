@@ -75,7 +75,7 @@ Source: https://docs.github.com/en/rest/using-the-rest-api/rate-limits-for-the-r
 
 ## Notes
 - Time = until the next sample. A gap over 30 seconds (PC asleep, tracker off) is not counted.
-- It does not detect idle time yet (if you walk away with a window open, it counts).
+- After 5 minutes with no keyboard or mouse input it stops recording screen time (Spotify keeps being recorded while a song plays). It starts again as soon as you touch the keyboard or mouse.
 - It stores window titles too. Keep wrapped.db private.
 
 ## YouTube watch history (Google Takeout)
@@ -117,7 +117,7 @@ The sample files in tests/fixtures are approximations, not real exports.
 cargo run --release -- dashboard
 ```
 
-Starts a small server on `127.0.0.1:8787` (this machine only) and opens your browser on Windows. Use `--port N` to change the port and `--no-open` to skip opening the browser. Press Ctrl+C to stop. The page shows screen time, GitHub, Spotify and YouTube, with a This week / Last week / This month switch. It reads the same SQLite database as the other commands and needs no internet.
+Starts a small server on `127.0.0.1:8787` (this machine only) and opens your browser on Windows. Use `--port N` to change the port and `--no-open` to skip opening the browser. If that port is already taken by another program, it says so, moves to the next free port and opens the browser at the address it really uses. Press Ctrl+C to stop. The page shows screen time, GitHub, Spotify and YouTube, with a This week / Last week / This month switch. It reads the same SQLite database as the other commands and needs no internet.
 
 Verified on Linux: the endpoints respond, bad input gets 400, a foreign Host header gets 403, and a headless Chrome screenshot shows the page rendering. Not verified on Windows.
 
@@ -140,6 +140,7 @@ One app instead of PowerShell windows. It shows the dashboard (opens on Stats), 
 - Closing the window hides it to the tray. Tracking keeps running. Tray icon: left click opens the window; right click menu: Open, "Start with Windows" (tick box), "Quit (stops tracking)".
 - "Start with Windows" writes a per-user entry in HKCU\Software\Microsoft\Windows\CurrentVersion\Run (no admin). After a Windows start the app opens hidden in the tray. Untick it to remove the entry.
 - Only one copy runs: starting it again brings the first window back.
+- The window loads the page from the app's own local server (a free port the OS picks at each start), so the page's security headers, including the `Content-Security-Policy`, come from that server. `tauri.conf.json` keeps `csp: null` because Tauri's own CSP setting only covers pages Tauri serves itself, not this one.
 - Do NOT also run `wrapped track` in PowerShell while the app is open: samples would be written twice.
 - The folder with the database: see "Which database file is used" below. Autostart starts the app from Windows' own folder, so set `setx WRAPPED_DB "C:\full\path\wrapped.db"` once (then reopen PowerShell), otherwise the app may pick a different wrapped.db than the one you use now.
 
@@ -149,7 +150,9 @@ cd src-tauri
 cargo install tauri-cli --version "^2" --locked
 cargo tauri build
 ```
-Result: `src-tauri\target\release\wrapped-desktop.exe`, and installers in `src-tauri\target\release\bundle\` (msi and nsis). Run the installer once, then start "Universal Wrapped" from the Start menu. Port 8787 must be free.
+Result: `src-tauri\target\release\wrapped-desktop.exe`, and installers in `src-tauri\target\release\bundle\` (msi and nsis). Run the installer once, then start "Universal Wrapped" from the Start menu. The app picks a free local port itself, so it cannot collide with another program and the window always shows the app's own server.
+
+The installers and the exe are unsigned (no code-signing certificate). Windows SmartScreen shows "Windows protected your PC" the first time: click **More info**, then **Run anyway**. Some antivirus tools also flag unsigned installers that came from a browser download.
 
 ## Which database file is used
 
@@ -187,6 +190,6 @@ In the desktop app, Stats > "Add data" opens the Data page: pick your Spotify ex
 - Spotify: a play recorded by the tracker and then found in an export (same song, end times within 2 minutes) is counted once; the export row wins. Known limit: a song on repeat (same track back to back) is seen as one listen by the live tracker, because the media session gives no play position.
 - YouTube: ads and YouTube Music entries are left out. Titles are read in any language; HTML dates need an English month name ("Dec 4, 2026, 3:04:15 PM EET"), other languages are reported as unreadable. A zone name that is not recognised is read as this PC's time.
 - GitHub: commits are read from each repo's default branch only. Repos listed: owned, collaborator and organization repos (with a token; without one only the user's public repos).
-- Screen time: the desktop app stops recording after 5 minutes without keyboard/mouse input. Windows from some apps (UWP) show as `ApplicationFrameHost.exe`; processes that cannot be inspected show as `(protected process)`.
-- The local server answers only for Host `127.0.0.1`/`localhost`, and POST requests need a custom header.
+- Screen time: the tracker (desktop app and `wrapped track`) stops recording after 5 minutes without keyboard/mouse input and the tray tooltip says `idle, not recording`; Spotify plays are still recorded. Windows from some apps (UWP) show as `ApplicationFrameHost.exe`; processes that cannot be inspected show as `(protected process)`.
+- The local server answers only for Host `127.0.0.1`/`localhost`, POST requests need a custom header, and every page is sent with a `Content-Security-Policy` that allows only this server (`default-src 'self'`, no remote scripts, images or connections).
 - The weekly `week` column in the CLI summaries uses UTC; the dashboard uses local days.

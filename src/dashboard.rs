@@ -126,12 +126,21 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
     }
 }
 
+/// Everything the page needs comes from this server: its own script and styles, images as data:
+/// URIs, and fetches back to the same origin. Nothing may be loaded from or sent to another site.
+const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
+img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; \
+base-uri 'none'; form-action 'none'";
+
 fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &str) {
     let resp = format!(
-        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{}",
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
+Content-Security-Policy: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n\
+Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{}",
         status,
         ctype,
         body.len(),
+        CSP,
         body
     );
     let _ = s.write_all(resp.as_bytes());
@@ -246,39 +255,38 @@ fn handle(conn: &Connection, mut s: TcpStream) {
     respond(&mut s, status, ctype, &body);
 }
 
-/// Opens the database file and serves it (used by the desktop app).
+/// Opens the database file and serves it on `port` (used by `wrapped dashboard`).
 pub fn serve_path(db_path: &str, port: u16) -> Result<(), String> {
-    // Fail early if the file cannot be opened; then every request gets its own connection on its
-    // own thread, so a big import does not freeze the page (SQLite WAL lets readers continue).
+    // Fail early if the file cannot be opened, with a message a person can act on.
     crate::db::open(db_path).map_err(|e| format!("cannot open database {}: {}", db_path, e))?;
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("cannot listen on 127.0.0.1:{}: {}", port, e))?;
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|e| {
+        format!(
+            "cannot listen on 127.0.0.1:{}: {} (another program may be using that port; try --port {})",
+            port,
+            e,
+            port.saturating_add(1)
+        )
+    })?;
     if let Ok(addr) = listener.local_addr() {
         println!("Dashboard: http://{}  (Ctrl+C to stop)", addr);
     }
-    for stream in listener.incoming().flatten() {
-        let p = db_path.to_string();
-        std::thread::spawn(move || {
-            if let Ok(conn) = crate::db::open(&p) {
-                handle(&conn, stream);
-            }
-        });
-    }
-    Ok(())
+    serve_listener(listener, db_path)
 }
 
-pub fn serve(conn: &Connection, port: u16, max_requests: Option<usize>) -> Result<(), String> {
-    let listener = TcpListener::bind(("127.0.0.1", port))
-        .map_err(|e| format!("cannot listen on 127.0.0.1:{}: {}", port, e))?;
-    let addr = listener.local_addr().map_err(|e| e.to_string())?;
-    println!("Dashboard: http://{}  (Ctrl+C to stop)", addr);
-    let mut served = 0usize;
-    for stream in listener.incoming().flatten() {
-        handle(conn, stream);
-        served += 1;
-        if max_requests.map_or(false, |m| served >= m) {
-            break;
-        }
+/// Serves on a socket that is already bound. The desktop app binds the port itself (the OS picks a
+/// free one) and passes the socket here, so the window can only ever show our own server.
+/// Every request gets its own connection on its own thread, so a big import does not freeze the
+/// page (SQLite WAL lets readers continue).
+pub fn serve_listener(listener: TcpListener, db_path: &str) -> Result<(), String> {
+    for mut stream in listener.incoming().flatten() {
+        let p = db_path.to_string();
+        std::thread::spawn(move || match crate::db::open(&p) {
+            Ok(conn) => handle(&conn, stream),
+            Err(e) => {
+                let body = json!({"ok": false, "error": format!("cannot open database {}: {}", p, e)}).to_string();
+                respond(&mut stream, "500 Internal Server Error", "application/json; charset=utf-8", &body);
+            }
+        });
     }
     Ok(())
 }
@@ -364,6 +372,43 @@ mod tests {
         assert_eq!(route(&c, "GET", "/api/recap?scope=zzz").0, "400 Bad Request");
         assert_eq!(route(&c, "GET", "/nope").0, "404 Not Found");
         assert_eq!(route(&c, "POST", "/").0, "405 Method Not Allowed");
+    }
+
+    #[test]
+    fn responses_carry_security_headers() {
+        let r = raw("GET /api/info HTTP/1.1\r\nHost: 127.0.0.1:8787\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 200 OK"), "{}", &r[..r.len().min(80)]);
+        assert!(r.contains("Content-Security-Policy: default-src 'self'"));
+        assert!(r.contains("X-Frame-Options: DENY"));
+        assert!(r.contains("X-Content-Type-Options: nosniff"));
+    }
+
+    /// The desktop app binds the port itself and hands the socket over: the server must answer on
+    /// that exact port, so the window can never show whatever else happened to hold a fixed one.
+    #[test]
+    fn serve_listener_answers_on_the_port_it_was_handed() {
+        use std::io::{Read, Write};
+        let dir = std::env::temp_dir().join(format!("wrapped-serve-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("t.db");
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let path = db.to_string_lossy().to_string();
+        std::thread::spawn(move || {
+            let _ = serve_listener(listener, &path);
+        });
+        let mut reply = String::new();
+        for _ in 0..40 {
+            if let Ok(mut c) = TcpStream::connect(("127.0.0.1", port)) {
+                c.write_all(b"GET /api/info HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+                let _ = c.read_to_string(&mut reply);
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        let _ = std::fs::remove_file(&db);
+        assert!(reply.starts_with("HTTP/1.1 200 OK"), "no answer on port {}: {:?}", port, &reply[..reply.len().min(120)]);
+        assert!(reply.contains("\"db\""));
     }
 
     #[test]
