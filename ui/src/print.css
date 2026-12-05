@@ -596,6 +596,11 @@ html[dir="rtl"] .p-ital { font-size: 19px; line-height: 1.5; }
 /* A value and its unit are one phrase: the number takes the unit with it rather than leaving it
    behind on the next line of a narrow cell. */
 .p-cover-grid b { white-space: nowrap; }
+/* An Arabic sentence carries longer words than the Latin one it replaced, and a footer column is
+   narrow: without this the caveats run over the column beside them. */
+html[dir="rtl"] .p-foot p,
+html[dir="rtl"] .p-empty,
+html[dir="rtl"] .p-note { overflow-wrap: anywhere; }
 html[dir="rtl"] .p-top { gap: 20px; }
 html[dir="rtl"] .p-top .t-pill { letter-spacing: 0; line-height: 1.5; padding-block: 3px; }
 
