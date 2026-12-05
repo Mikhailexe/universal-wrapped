@@ -196,7 +196,12 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
     })();
     let _ = conn.execute("DETACH DATABASE old", []);
     match res {
-        Ok(()) => json!({"ok": true, "message": format!("Old database merged. Added: {}.", if lines.is_empty() { "nothing new".to_string() } else { lines.join(", ") })}),
+        Ok(()) => json!({
+            "ok": true,
+            // The per-table counts, so a caller can say what came in without listing seven zeroes.
+            "added": lines,
+            "message": format!("Old database merged. Added: {}.", if lines.is_empty() { "nothing new".to_string() } else { lines.join(", ") })
+        }),
         Err(e) => fail(e),
     }
 }

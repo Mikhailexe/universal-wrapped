@@ -526,9 +526,27 @@ fn handle(conn: &Connection, mut s: TcpStream) {
                     if !crate::db::stray_databases(&canonical).iter().any(|p| p == &want) {
                         json!({"ok": false, "error": "That file is not one of the databases found beside the one in use."})
                     } else {
-                        let out = crate::ingest::merge_other(conn, &want);
+                        let mut out = crate::ingest::merge_other(conn, &want);
                         if out["ok"].as_bool() == Some(true) {
                             let _ = crate::settings::set(conn, "ui.merged_stray", &stray_sig(&want));
+                            // Say what came in, and say nothing about the tables that were empty.
+                            let mut came: Vec<String> = out["added"]
+                                .as_array()
+                                .map(|a| a.iter().filter_map(|v| v.as_str()).map(|s| s.to_string()).collect())
+                                .unwrap_or_default();
+                            came.retain(|s| !s.starts_with("0 "));
+                            let came: Vec<String> = came
+                                .into_iter()
+                                .map(|s| match s.split_once(' ') {
+                                    Some(("1", name)) => format!("1 {}", name.strip_suffix('s').unwrap_or(name)),
+                                    _ => s,
+                                })
+                                .collect();
+                            out["message"] = json!(if came.is_empty() {
+                                "Nothing new: that file holds nothing this one does not already have.".to_string()
+                            } else {
+                                format!("Added {}.", came.join(", "))
+                            });
                         }
                         out
                     }
