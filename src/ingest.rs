@@ -166,7 +166,7 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
         // a file that lies about what it holds.
         for t in [
             "samples", "github_events", "github_commits", "github_repos", "github_repo_languages",
-            "github_sync", "youtube_watches", "spotify_plays",
+            "github_sync", "youtube_watches", "spotify_plays", "other_media",
             "web_visits", "web_sites", "web_icons", "web_hidden", "app_names",
         ] {
             if !tables.iter().any(|x| x == t) {
@@ -302,6 +302,7 @@ mod tests {
         other.execute("INSERT INTO youtube_watches (video_id, watched_at, title, channel, week) VALUES ('v1','2026-11-01T10:00:00Z','t','c','2026-W44')", []).unwrap();
         other.execute("INSERT INTO spotify_plays (ended_at, artist, track, album, ms_played, week) VALUES ('2026-11-01T10:00:00Z','a','t','al',1000,'2026-W44')", []).unwrap();
         other.execute("INSERT INTO web_visits (minute, host, url, title) VALUES (1000,'x.com','https://x.com','x')", []).unwrap();
+        other.execute("INSERT INTO other_media (ended_at, player, title, album, ms_played, week) VALUES ('2026-11-01T10:00:00Z','VLC','A record','Al',1000,'2026-W44')", []).unwrap();
         other.execute("INSERT INTO web_sites (host, name, color, created_at) VALUES ('x.com','X','#000','2026-11-01T10:00:00Z')", []).unwrap();
         other.execute("INSERT INTO web_icons (host, bytes, mime, fetched_at) VALUES ('x.com', x'00', 'image/png','2026-11-01T10:00:00Z')", []).unwrap();
         other.execute("INSERT INTO web_hidden (host, created_at) VALUES ('y.com','2026-11-01T10:00:00Z')", []).unwrap();
@@ -310,7 +311,7 @@ mod tests {
         let tables = [
             "github_events", "github_commits", "github_repos", "github_repo_languages", "github_sync",
             "youtube_watches", "spotify_plays", "web_visits", "web_sites", "web_icons", "web_hidden",
-            "app_names",
+            "app_names", "other_media",
         ];
         let out = merge_other(&target, b.to_str().unwrap());
         assert_eq!(out["ok"], serde_json::json!(true), "{}", out);

@@ -1,7 +1,8 @@
 //! Records what plays on this PC, using the Windows media session (SMTC).
-//! Spotify reports itself as Spotify; YouTube plays inside a browser report the browser, so those
-//! are recognised by the browser app plus the foreground window title. The state machine here is
-//! plain Rust and unit-tested; reading SMTC is Windows only.
+//! A session is recognised from itself: its app id says Spotify or a browser, and its own title is
+//! what is playing. Nothing here looks at which window is in front, because a video keeps playing
+//! when the tab is behind another window, when he alt-tabs and when he leaves the room. The state
+//! machine is plain Rust and unit-tested; reading SMTC is Windows only.
 
 use crate::{recap, util};
 use rusqlite::{params, Connection};
@@ -172,6 +173,27 @@ pub fn store(conn: &Connection, w: &Write) -> rusqlite::Result<()> {
         )?;
         return Ok(());
     }
+    if w.play.source == "other" {
+        if let Some(old) = &w.replace {
+            conn.execute(
+                "DELETE FROM other_media WHERE ended_at = ?1 AND player = ?2 AND title = ?3",
+                params![old, w.play.artist, w.play.track],
+            )?;
+        }
+        conn.execute(
+            "INSERT OR REPLACE INTO other_media (ended_at, player, title, album, ms_played, week, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'live')",
+            params![
+                w.play.ended_at,
+                w.play.artist,
+                w.play.track,
+                w.play.album,
+                w.play.ms,
+                util::iso_week(&w.play.ended_at)
+            ],
+        )?;
+        return Ok(());
+    }
     if let Some(old) = &w.replace {
         conn.execute(
             "DELETE FROM spotify_plays WHERE ended_at = ?1 AND artist = ?2 AND track = ?3",
@@ -186,30 +208,42 @@ pub fn store(conn: &Connection, w: &Write) -> rusqlite::Result<()> {
     Ok(())
 }
 
-/// Browsers report a media session while a page plays something; the session's app is the browser,
-/// so YouTube is recognised by the browser app plus the window title the tracker already reads.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn is_browser(id: &str) -> bool {
+/// Which source a media session belongs to, decided from the session alone: its app id and its own
+/// title. Deliberately independent of the foreground window — requiring the YouTube window to be in
+/// front meant a video stopped counting the moment he switched tabs or left the room, which is not
+/// what "watching" means.
+pub fn session_source(id: &str, title: &str) -> Option<&'static str> {
     let id = id.to_lowercase();
-    ["chrome", "chromium", "edge", "firefox", "brave", "opera", "vivaldi", "zen"]
-        .iter()
-        .any(|b| id.contains(b))
+    if id.contains("spotify") {
+        return Some("spotify");
+    }
+    if title.trim().is_empty() {
+        return None;
+    }
+    // A browser puts the page title on its session, and a YouTube page's title ends in "- YouTube".
+    // That is the site's own name, carried by the session itself: it works with the tab behind
+    // another window, and it does not need the window to be in front.
+    if is_youtube_title(title) {
+        return Some("youtube");
+    }
+    // Everything else that reports a session — another site in a browser, or a player of its own
+    // such as VLC or Apple Music — goes in its own bucket rather than being called a video.
+    Some("other")
 }
 
-/// True when a window title looks like a YouTube page. Browsers put their own name after the page
-/// title ("Song - YouTube - Google Chrome", "Song - YouTube Music - Microsoft Edge"), so the marker
-/// is looked for anywhere in the title, not only at the end.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn is_youtube_window(title: &str) -> bool {
-    let t = title.trim();
-    ["- YouTube", "– YouTube", "— YouTube"].iter().any(|m| t.contains(m))
+/// True when a session title names YouTube: "Song - YouTube", "A mix \u{2013} YouTube", or the
+/// music service's own "YouTube Music" wording.
+pub fn is_youtube_title(title: &str) -> bool {
+    let t = title.to_lowercase();
+    t.contains("- youtube")
+        || t.contains("\u{2013} youtube")
+        || t.contains("\u{2014} youtube")
+        || t.contains("youtube music")
 }
 
 /// Reads the media session that is playing, if there is one. Windows only.
-/// `foreground_title` is the active window's title, used only to tell a YouTube tab in a browser
-/// apart from any other browser media.
 #[cfg(windows)]
-pub fn read_media(foreground_title: Option<&str>) -> Result<Option<Snapshot>, String> {
+pub fn read_media() -> Result<Option<Snapshot>, String> {
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager as Mgr,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
@@ -217,18 +251,14 @@ pub fn read_media(foreground_title: Option<&str>) -> Result<Option<Snapshot>, St
     let e = |x: windows::core::Error| x.to_string();
     let mgr = Mgr::RequestAsync().map_err(e)?.get().map_err(e)?;
     let sessions = mgr.GetSessions().map_err(e)?;
-    let youtube_window = foreground_title.map_or(false, is_youtube_window);
+    let mut paused: Option<Snapshot> = None;
     for s in sessions {
-        let id = s.SourceAppUserModelId().map_err(e)?.to_string().to_lowercase();
-        let spotify = id.contains("spotify");
-        let browser = is_browser(&id);
-        if !spotify && !(browser && youtube_window) {
-            continue;
-        }
+        let id = s.SourceAppUserModelId().map_err(e)?.to_string();
         let props = s.TryGetMediaPropertiesAsync().map_err(e)?.get().map_err(e)?;
         let title = props.Title().map(|t| t.to_string()).unwrap_or_default();
         let artist = props.Artist().map(|t| t.to_string()).unwrap_or_default();
         let album = props.AlbumTitle().map(|t| t.to_string()).unwrap_or_default();
+        let Some(source) = session_source(&id, &title) else { continue };
         let playing = s
             .GetPlaybackInfo()
             .and_then(|i| i.PlaybackStatus())
@@ -240,23 +270,26 @@ pub fn read_media(foreground_title: Option<&str>) -> Result<Option<Snapshot>, St
             .and_then(|t| t.Position())
             .map(|d| (d.Duration / 10_000).max(0))
             .unwrap_or(0);
-        if spotify {
-            return Ok(Some(Snapshot { source: "spotify", artist, title, album, playing, pos_ms }));
-        }
-        return Ok(Some(Snapshot {
-            source: "youtube",
-            artist: if artist.trim().is_empty() { "YouTube".to_string() } else { artist },
+        let snap = Snapshot {
+            source,
+            artist: if artist.trim().is_empty() && source == "youtube" { "YouTube".to_string() } else { artist },
             title,
             album,
             playing,
             pos_ms,
-        }));
+        };
+        if playing {
+            return Ok(Some(snap));
+        }
+        if paused.is_none() {
+            paused = Some(snap);
+        }
     }
-    Ok(None)
+    Ok(paused)
 }
 
 #[cfg(not(windows))]
-pub fn read_media(_foreground_title: Option<&str>) -> Result<Option<Snapshot>, String> {
+pub fn read_media() -> Result<Option<Snapshot>, String> {
     Ok(None)
 }
 
@@ -339,29 +372,49 @@ mod tests {
         Snapshot { source: "youtube", artist: "Chan".into(), title: t.into(), album: "".into(), playing: true, pos_ms }
     }
 
+    /// He asked for this in words: start a video, switch to another tab, leave the room, come back,
+    /// and it still counts. Nothing in this layer ever sees a window title, so there is no such
+    /// thing as "the tab went to the background": a minute of a playing session is a minute of
+    /// video, and the row keeps growing while it plays.
     #[test]
-    fn a_youtube_tab_is_recognised_behind_the_browser_name() {
-        for t in [
-            "Song Name - YouTube",
-            "Song Name - YouTube - Google Chrome",
-            "Song Name - YouTube Music - Microsoft Edge",
-            "A long mix \u{2013} YouTube",
-        ] {
-            assert!(is_youtube_window(t), "should match: {}", t);
+    fn a_video_keeps_counting_with_no_window_in_front() {
+        let mut s = Session::default();
+        let playing = Snapshot {
+            source: "youtube",
+            artist: "Chan".into(),
+            title: "A long video".into(),
+            album: String::new(),
+            playing: true,
+            pos_ms: 0,
+        };
+        let mut last: Option<Write> = None;
+        for i in 0..=12 {
+            if let Some(w) = s.observe(1_000 + i * 5, Some(&playing)) {
+                last = Some(w);
+            }
         }
-        for t in ["Inbox (3) - Gmail - Google Chrome", "YouTube", "recipes - Allrecipes"] {
-            assert!(!is_youtube_window(t), "should not match: {}", t);
-        }
+        let w = last.expect("a minute of playing is a row");
+        assert_eq!(w.play.source, "youtube");
+        assert_eq!(w.play.track, "A long video");
+        assert_eq!(w.play.ms, 60_000, "sixty seconds of playing, counted in full");
     }
 
+    /// The session decides, not the window in front, and the site comes from the session's own
+    /// title. A YouTube page says so in its title; anything else gets its own bucket rather than
+    /// being filed as a video.
     #[test]
-    fn browsers_are_recognised_by_their_app_id() {
-        for id in ["chrome.exe", "MSEdge", "Microsoft.MicrosoftEdge_8wekyb3d8bbwe!MicrosoftEdge", "firefox", "brave.exe"] {
-            assert!(is_browser(id), "should match: {}", id);
-        }
-        for id in ["SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "vlc.exe", "Music.UI"] {
-            assert!(!is_browser(id), "should not match: {}", id);
-        }
+    fn the_session_title_says_which_player_it_is() {
+        assert_eq!(session_source("chrome.exe", "Song Name - YouTube"), Some("youtube"));
+        assert_eq!(session_source("MSEdge", "A long mix \u{2013} YouTube"), Some("youtube"));
+        assert_eq!(session_source("Mozilla.Firefox", "Lofi beats - YouTube Music"), Some("youtube"));
+        assert_eq!(session_source("chrome.exe", "Some track | SoundCloud"), Some("other"));
+        assert_eq!(session_source("vlc.exe", "Kind of Blue"), Some("other"));
+        assert_eq!(
+            session_source("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify", "Track"),
+            Some("spotify")
+        );
+        assert_eq!(session_source("chrome.exe", "   "), None, "a nameless session is not a play");
+        assert_eq!(session_source("", "  "), None);
     }
 
     #[test]
@@ -460,6 +513,38 @@ mod tests {
             .query_row("SELECT COUNT(*), MAX(ms_played) FROM spotify_plays", [], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap();
         assert_eq!((n, ms), (1, 40_000));
+    }
+
+    /// A player that is neither Spotify nor YouTube gets a row of its own. Filing VLC under
+    /// Spotify, or under videos, would print something untrue on his page.
+    #[test]
+    fn another_player_gets_its_own_row() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::init(&conn).unwrap();
+        let mut s = Session::default();
+        let snap = Snapshot {
+            source: "other",
+            artist: "VLC".into(),
+            title: "A record".into(),
+            album: "Al".into(),
+            playing: true,
+            pos_ms: 0,
+        };
+        for i in 0..=8 {
+            if let Some(w) = s.observe(3_000 + i * 5, Some(&snap)) {
+                store(&conn, &w).unwrap();
+            }
+        }
+        let (n, player, ms): (i64, String, i64) = conn
+            .query_row("SELECT COUNT(*), MAX(player), MAX(ms_played) FROM other_media", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!((n, player.as_str(), ms), (1, "VLC", 40_000));
+        let videos: i64 = conn.query_row("SELECT COUNT(*) FROM youtube_watches", [], |r| r.get(0)).unwrap();
+        assert_eq!(videos, 0, "a player of its own is never a video");
+        let plays: i64 = conn.query_row("SELECT COUNT(*) FROM spotify_plays", [], |r| r.get(0)).unwrap();
+        assert_eq!(plays, 0, "and never a Spotify play either");
     }
 
     #[test]

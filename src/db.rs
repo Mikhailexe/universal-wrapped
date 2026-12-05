@@ -166,6 +166,19 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             PRIMARY KEY (ended_at, artist, track)
         );
         CREATE INDEX IF NOT EXISTS idx_spotify_plays_week ON spotify_plays(week);
+        -- Anything else the Windows media session reports: a player of its own, or a site in a
+        -- browser that is not YouTube. It gets its own table so it is never printed as a video.
+        CREATE TABLE IF NOT EXISTS other_media (
+            ended_at TEXT NOT NULL,     -- RFC3339 UTC
+            player TEXT NOT NULL,       -- the session's artist line, or the player's name
+            title TEXT NOT NULL,
+            album TEXT NOT NULL,
+            ms_played INTEGER NOT NULL,
+            week TEXT NOT NULL,
+            source TEXT NOT NULL DEFAULT 'live',
+            PRIMARY KEY (ended_at, player, title)
+        );
+        CREATE INDEX IF NOT EXISTS idx_other_media_week ON other_media(week);
         -- Websites the browser extension reports: one row per minute per site that was in front.
         CREATE TABLE IF NOT EXISTS web_visits (
             minute INTEGER NOT NULL,

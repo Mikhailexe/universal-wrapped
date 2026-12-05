@@ -24,3 +24,16 @@ jobs:
           npm run build
       - name: Rust tests
         run: cargo test --release
+  # The Windows-only code — the media session reader, the foreground window, the idle timer — is
+  # invisible to the ubuntu job, because it is behind cfg(windows). A change there could compile
+  # everywhere except the one machine it runs on. This checks it without building an installer.
+  windows-check:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Rust check for Windows
+        run: cargo check --all-targets

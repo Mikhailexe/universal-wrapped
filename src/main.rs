@@ -156,9 +156,7 @@ fn main() {
                     println!("{}", l);
                 }
                 if debug {
-                    let fg = tracker::foreground();
-                    let title = fg.as_ref().map(|(_, t)| t.as_str());
-                    match nowplaying::read_media(title) {
+                    match nowplaying::read_media() {
                         Ok(Some(s)) => println!(
                             "would record: source={} artist={:?} title={:?} playing={} pos_ms={}",
                             s.source, s.artist, s.title, s.playing, s.pos_ms

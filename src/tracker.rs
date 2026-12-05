@@ -227,6 +227,14 @@ pub fn status_json() -> serde_json::Value {
 /// window every `interval` seconds and, if `music`, records Spotify songs from the media session.
 /// Runs forever. `quiet` suppresses console output (the desktop app has no console).
 /// Failures are kept in `status_line()` / `status_json()` even when quiet.
+/// Whether this tick writes a screen sample. Always when he is at the machine; also when something
+/// is playing, because a video or a song running is proof he is there even with no input for an
+/// hour. An unattended PC with nothing playing still stops, which is the case the idle timer exists
+/// for.
+pub fn should_sample(idle: bool, media_playing: bool) -> bool {
+    !idle || media_playing
+}
+
 pub fn run(db_path: &str, interval: u64, music: bool, quiet: bool) -> Result<(), String> {
     use crate::{db, nowplaying};
     use chrono::Local;
@@ -248,10 +256,30 @@ pub fn run(db_path: &str, interval: u64, music: bool, quiet: bool) -> Result<(),
         let ts = Local::now().timestamp();
         let idle = idle_seconds().map_or(false, |s| s >= IDLE_AFTER_S);
         IDLE.store(idle, Ordering::Relaxed);
-        // Read the window once per tick: the sample uses it, and the media reader needs the title
-        // to tell a YouTube tab apart from Spotify.
+        // Read the window once per tick, for the sample. The media reader does not need it: it
+        // decides from the session itself, so a video keeps counting behind another window.
         let fg = foreground();
-        if !idle {
+        // Media first, because it answers a question the idle timer cannot: something playing is
+        // proof he is at the machine, even with no keyboard or mouse input for an hour.
+        let mut media_playing = false;
+        let mut music_write: Option<nowplaying::Write> = None;
+        if music {
+            match nowplaying::read_media() {
+                Ok(snap) => {
+                    set_err(&MUSIC_ERR, "");
+                    media_playing = snap.as_ref().map_or(false, |s| s.playing);
+                    music_write = session.observe(ts, snap.as_ref());
+                }
+                Err(e) => {
+                    set_err(&MUSIC_ERR, &e);
+                    if !quiet && !music_err_shown {
+                        eprintln!("Media session not readable: {} (screen tracking continues)", e);
+                        music_err_shown = true;
+                    }
+                }
+            }
+        }
+        if should_sample(idle, media_playing) {
             if let Some((app, title)) = fg.as_ref() {
                 match db::insert_sample(&conn, ts, &app, &title) {
                     Ok(()) => {
@@ -267,29 +295,14 @@ pub fn run(db_path: &str, interval: u64, music: bool, quiet: bool) -> Result<(),
                 }
             }
         }
-        if music {
-            let fg_title = fg.as_ref().map(|(_, t)| t.as_str());
-            match nowplaying::read_media(fg_title) {
-                Ok(snap) => {
-                    set_err(&MUSIC_ERR, "");
-                    if let Some(w) = session.observe(ts, snap.as_ref()) {
-                        if let Err(e) = nowplaying::store(&conn, &w) {
-                            set_err(&DB_ERR, &format!("music write failed: {}", e));
-                            if !quiet {
-                                eprintln!("music write failed: {}", e);
-                            }
-                        } else {
-                            LAST_OK.store(ts, Ordering::Relaxed);
-                        }
-                    }
+        if let Some(w) = music_write {
+            if let Err(e) = nowplaying::store(&conn, &w) {
+                set_err(&DB_ERR, &format!("music write failed: {}", e));
+                if !quiet {
+                    eprintln!("music write failed: {}", e);
                 }
-                Err(e) => {
-                    set_err(&MUSIC_ERR, &e);
-                    if !quiet && !music_err_shown {
-                        eprintln!("Media session not readable: {} (screen tracking continues)", e);
-                        music_err_shown = true;
-                    }
-                }
+            } else {
+                LAST_OK.store(ts, Ordering::Relaxed);
             }
         }
         std::thread::sleep(std::time::Duration::from_secs(interval.max(1)));
@@ -305,5 +318,15 @@ mod tests {
         let l = status_line();
         assert!(l.starts_with("Universal Wrapped ("));
         assert!(l.chars().count() <= 127);
+    }
+
+    /// The idle timer stops an unattended machine from logging a browser left open. It must not stop
+    /// a video: an hour of playback with no keyboard or mouse input is still an hour at the screen.
+    #[test]
+    fn idle_does_not_stop_the_sample_while_something_is_playing() {
+        assert!(should_sample(false, false), "active: sample");
+        assert!(should_sample(false, true), "active and playing: sample");
+        assert!(should_sample(true, true), "idle but playing: still sample");
+        assert!(!should_sample(true, false), "idle and nothing playing: stop");
     }
 }
