@@ -142,6 +142,23 @@ fn plural(n: i64, word: &str) -> String {
 fn main() {
     let cli = Cli::parse();
     let db_path = db::resolve_path(cli.db.as_deref());
+    // A reader must not invent the file it is about to read. A typo in a path used to leave a
+    // brand-new empty database behind and a page of honest-looking zeroes; now it stops and says
+    // the file is not there. Only the commands that write data may create one.
+    let writer = matches!(
+        &cli.cmd,
+        Cmd::Track { .. }
+            | Cmd::Github(GithubCmd::Sync { .. })
+            | Cmd::Youtube(YoutubeCmd::Import { .. })
+            | Cmd::Spotify(SpotifyCmd::Import { .. })
+    );
+    if !writer && !std::path::Path::new(&db_path).exists() {
+        eprintln!(
+            "There is no database at {}.\nPoint --db (or WRAPPED_DB) at the file the tracker writes. Nothing was created.",
+            db_path
+        );
+        std::process::exit(2);
+    }
     let conn = match db::open(&db_path) {
         Ok(c) => c,
         Err(e) => {
