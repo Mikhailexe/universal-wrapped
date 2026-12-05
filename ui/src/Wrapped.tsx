@@ -35,7 +35,7 @@ function Big({ value, unit }: { value: number; unit?: string }) {
   return (
     <div className="w-big">
       {fmtN(v)}
-      {unit && <span className="w-unit">{unit}</span>}
+      {unit && <span className="w-unit">{Math.round(value) === 1 && unit.endsWith("s") ? unit.slice(0, -1) : unit}</span>}
     </div>
   );
 }
@@ -92,8 +92,8 @@ function buildSlides(d: Recap): Slide[] {
           ) : (
             <Big value={d.screen.seconds / 60} unit=" minutes" />
           )}
-          <p className="w-sub">at your PC ({hm(d.screen.seconds)})</p>
-          <Note>Measured by the tracker: it samples your active window, and gaps longer than 30 seconds are not counted. Time while the tracker was off is missing.</Note>
+          <p className="w-sub">with the tracker running ({hm(d.screen.seconds)})</p>
+          <Note>Measured by the tracker: it samples your active window, and gaps longer than 30 seconds are not counted. Time while the tracker was off is missing. The desktop app stops recording after 5 minutes without keyboard or mouse input; data from before that update has no such rule.</Note>
         </>
       ),
     });
@@ -121,7 +121,7 @@ function buildSlides(d: Recap): Slide[] {
           <p className="w-kicker">You listened for</p>
           <Big value={d.spotify.ms / 60000} unit=" minutes" />
           <p className="w-sub">across {plural(d.spotify.plays, "play")}</p>
-          <Note>Measured from your Spotify export. Plays under 30 seconds count as skips and are left out.</Note>
+          <Note>Counted from your Spotify export and from songs the tracker recorded on this PC. Plays under 30 seconds count as skips and are left out.</Note>
         </>
       ),
     });
@@ -248,6 +248,11 @@ export default function Wrapped({ data, err, scope, setScope, tabs, onDashboard,
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // Let focused buttons and inputs handle Enter/Space themselves.
+      if ((e.target as HTMLElement | null)?.closest?.("button, a, input, textarea, select")) {
+        if (e.key === "Escape") onDashboard();
+        return;
+      }
       if (e.key === "ArrowRight" || e.key === " " || e.key === "Enter") { e.preventDefault(); go(1); }
       else if (e.key === "ArrowLeft") go(-1);
       else if (e.key === "Escape") onDashboard();

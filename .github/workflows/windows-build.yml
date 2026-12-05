@@ -19,6 +19,14 @@ jobs:
           workspaces: |
             . -> target
             src-tauri -> target
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build UI (so the installer never ships a stale assets/index.html)
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
       - name: Tests (CLI + library)
         run: cargo test --release
       - name: Build CLI

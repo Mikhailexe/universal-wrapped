@@ -60,11 +60,18 @@ fn month_bounds(y: i32, m: u32) -> (NaiveDate, NaiveDate) {
 }
 
 pub fn local_midnight(d: NaiveDate) -> i64 {
-    Local
-        .from_local_datetime(&d.and_hms_opt(0, 0, 0).unwrap())
-        .earliest()
-        .map(|t| t.timestamp())
-        .unwrap_or(0)
+    midnight_in(&Local, d)
+}
+
+/// Start of day `d` in `tz`. Where DST skips midnight (e.g. Cairo: 00:00 jumps to 01:00) the
+/// first existing moment of the day is used instead of 1970.
+pub fn midnight_in<Tz: TimeZone>(tz: &Tz, d: NaiveDate) -> i64 {
+    for h in 0..=3u32 {
+        if let Some(t) = tz.from_local_datetime(&d.and_hms_opt(h, 0, 0).unwrap()).earliest() {
+            return t.timestamp();
+        }
+    }
+    d.and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp()
 }
 
 pub fn rfc3339_utc(ts: i64) -> String {
@@ -207,6 +214,20 @@ fn fmt_day(d: NaiveDate) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn midnight_survives_a_dst_gap() {
+        use chrono_tz::Africa::Cairo;
+        // Cairo skipped 2025-04-25 00:00 -> 01:00 (DST start). Must not give 1970.
+        let d = NaiveDate::from_ymd_opt(2025, 4, 25).unwrap();
+        let t = midnight_in(&Cairo, d);
+        assert!(t > 1_700_000_000, "got {}", t);
+        // 01:00 EEST on that day = 22:00 UTC on the 24th.
+        assert_eq!(rfc3339_utc(t), "2025-04-24T22:00:00Z");
+        // A normal day is exactly local midnight.
+        let n = NaiveDate::from_ymd_opt(2025, 4, 26).unwrap();
+        assert_eq!(rfc3339_utc(midnight_in(&Cairo, n)), "2025-04-25T21:00:00Z");
+    }
+
     use super::*;
     use crate::db;
 

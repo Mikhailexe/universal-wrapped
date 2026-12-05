@@ -91,8 +91,8 @@ fn main() {
             if let Some(icon) = app.default_window_icon() {
                 tray = tray.icon(icon.clone());
             }
-            tray
-                .tooltip("Universal Wrapped (tracking)")
+            let tray_icon = tray
+                .tooltip("Universal Wrapped (starting)")
                 .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_menu_event(move |app, event| match event.id.as_ref() {
@@ -111,6 +111,11 @@ fn main() {
                     }
                 })
                 .build(app)?;
+            // Keep the tooltip honest: shows idle, or the error if the tracker cannot write.
+            std::thread::spawn(move || loop {
+                let _ = tray_icon.set_tooltip(Some(wrapped::tracker::status_line()));
+                std::thread::sleep(Duration::from_secs(10));
+            });
             Ok(())
         })
         .run(tauri::generate_context!())

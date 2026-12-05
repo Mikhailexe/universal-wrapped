@@ -167,6 +167,9 @@ pub fn sync(
             }
         },
     };
+    if !valid_username(&username) {
+        return Err(err(None, format!("'{}' is not a valid GitHub username (letters, digits and single hyphens, up to 39 characters).", username)));
+    }
     // True when we sync the token owner's own account: private repos included.
     let own_account = client.has_token() && token_user.as_deref() == Some(username.as_str());
 
@@ -210,7 +213,7 @@ pub fn sync(
     let mut repos: Vec<Value> = Vec::new();
     for page in 1..=MAX_REPO_PAGES {
         let path = if own_account {
-            format!("/user/repos?per_page=100&page={}&affiliation=owner&sort=pushed&direction=desc", page)
+            format!("/user/repos?per_page=100&page={}&affiliation=owner,collaborator,organization_member&sort=pushed&direction=desc", page)
         } else {
             format!("/users/{}/repos?per_page=100&page={}&sort=pushed&direction=desc", username, page)
         };
@@ -488,8 +491,30 @@ pub fn fmt_bytes(b: i64) -> String {
     }
 }
 
+/// GitHub names: 1-39 characters, letters, digits and hyphens, no leading/trailing hyphen.
+/// Checked because the name is placed into request paths.
+pub fn valid_username(u: &str) -> bool {
+    !u.is_empty()
+        && u.len() <= 39
+        && !u.starts_with('-')
+        && !u.ends_with('-')
+        && u.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn username_validation() {
+        assert!(valid_username("Mikhailexe"));
+        assert!(valid_username("a-b-1"));
+        assert!(!valid_username(""));
+        assert!(!valid_username("a/b"));
+        assert!(!valid_username("a?x=1"));
+        assert!(!valid_username("../x"));
+        assert!(!valid_username("-a"));
+        assert!(!valid_username(&"a".repeat(40)));
+    }
+
     use super::*;
 
     #[test]

@@ -10,8 +10,12 @@
       }
     ],
     "time": "2026-12-01T18:04:15.000Z",
-    "products": ["YouTube"],
-    "activityControls": ["YouTube watch history"]
+    "products": [
+      "YouTube"
+    ],
+    "activityControls": [
+      "YouTube watch history"
+    ]
   },
   {
     "header": "YouTube",
@@ -24,8 +28,12 @@
       }
     ],
     "time": "2026-12-02T20:15:00.000Z",
-    "products": ["YouTube"],
-    "activityControls": ["YouTube watch history"]
+    "products": [
+      "YouTube"
+    ],
+    "activityControls": [
+      "YouTube watch history"
+    ]
   },
   {
     "header": "YouTube Music",
@@ -38,14 +46,57 @@
       }
     ],
     "time": "2026-12-03T21:30:00.000Z",
-    "products": ["YouTube", "YouTube Music"],
-    "activityControls": ["YouTube watch history"]
+    "products": [
+      "YouTube",
+      "YouTube Music"
+    ],
+    "activityControls": [
+      "YouTube watch history"
+    ]
   },
   {
     "header": "YouTube",
     "title": "Watched a video that has been removed",
     "time": "2026-12-03T22:00:00.000Z",
-    "products": ["YouTube"],
-    "activityControls": ["YouTube watch history"]
+    "products": [
+      "YouTube"
+    ],
+    "activityControls": [
+      "YouTube watch history"
+    ]
+  },
+  {
+    "header": "YouTube",
+    "title": "شاهدت فيديو تجريبي",
+    "titleUrl": "https://www.youtube.com/watch?v=abcdefghijk",
+    "subtitles": [
+      {
+        "name": "قناة تجريبية",
+        "url": "https://www.youtube.com/@test"
+      }
+    ],
+    "time": "2026-12-04T10:00:00.000Z",
+    "products": [
+      "YouTube"
+    ]
+  },
+  {
+    "header": "YouTube",
+    "title": "Watched Some Ad",
+    "titleUrl": "https://www.youtube.com/watch?v=adadadadad1",
+    "subtitles": [
+      {
+        "name": "Brand"
+      }
+    ],
+    "details": [
+      {
+        "name": "From Google Ads"
+      }
+    ],
+    "time": "2026-12-04T10:05:00.000Z",
+    "products": [
+      "YouTube"
+    ]
   }
 ]

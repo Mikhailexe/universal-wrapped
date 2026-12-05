@@ -60,7 +60,11 @@ fn find_existing(explicit: Option<&str>) -> Option<String> {
 pub fn open(path: &str) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     // The tracker and the dashboard can use the same file from two threads.
-    conn.busy_timeout(std::time::Duration::from_secs(5))?;
+    conn.busy_timeout(std::time::Duration::from_secs(30))?;
+    // WAL: readers do not block the writer and the other way round; one import transaction
+    // no longer freezes the dashboard or makes the tracker's writes fail.
+    let _: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
+    conn.execute_batch("PRAGMA synchronous=NORMAL;")?;
     init(&conn)?;
     Ok(conn)
 }
@@ -130,7 +134,15 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             PRIMARY KEY (ended_at, artist, track)
         );
         CREATE INDEX IF NOT EXISTS idx_spotify_plays_week ON spotify_plays(week);",
-    )
+    )?;
+    // 'live' = recorded by the local tracker, 'export' = from a Spotify export (older rows too).
+    let has_source: bool = conn
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('spotify_plays') WHERE name='source'", [], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0)?;
+    if !has_source {
+        conn.execute_batch("ALTER TABLE spotify_plays ADD COLUMN source TEXT NOT NULL DEFAULT 'export';")?;
+    }
+    Ok(())
 }
 
 pub fn insert_sample(conn: &Connection, ts: i64, app: &str, title: &str) -> rusqlite::Result<()> {

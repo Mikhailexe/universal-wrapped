@@ -21,12 +21,24 @@ fn fail(msg: impl Into<String>) -> Value {
     json!({"ok": false, "error": msg.into()})
 }
 
+const MAX_UNZIPPED: u64 = 4_000_000_000;
+
 fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
     let f = fs::File::open(zip_path).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| format!("This is not a readable ZIP file: {}", e))?;
+    let mut total: u64 = 0;
     for i in 0..z.len() {
         let mut entry = z.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = entry.enclosed_name() else { continue };
+        // Only history files are needed; skip everything else (a Takeout can hold many GB of media).
+        let name = rel.to_string_lossy().to_lowercase();
+        if !entry.is_dir() && !(name.ends_with(".json") || name.ends_with(".html")) {
+            continue;
+        }
+        total = total.saturating_add(entry.size());
+        if total > MAX_UNZIPPED {
+            return Err("The ZIP holds more than 4 GB of history files, which is not a normal export.".into());
+        }
         let out = dest.join(rel);
         if entry.is_dir() {
             fs::create_dir_all(&out).map_err(|e| e.to_string())?;
@@ -35,7 +47,8 @@ fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
                 fs::create_dir_all(parent).map_err(|e| e.to_string())?;
             }
             let mut o = fs::File::create(&out).map_err(|e| e.to_string())?;
-            std::io::copy(&mut entry, &mut o).map_err(|e| e.to_string())?;
+            // The declared size can lie, so the copy itself is capped too.
+            std::io::copy(&mut std::io::Read::take(&mut entry, MAX_UNZIPPED), &mut o).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
@@ -68,9 +81,24 @@ pub fn import_upload(conn: &Connection, target: &str, upload: &Path) -> Value {
         }
         let _ = fs::remove_file(upload);
     }
+    if kind != "db" {
+        keep_raw_copy(conn, &kind, &ext, &file);
+    }
     let result = run_import(conn, &kind, &ext, &file, &work);
     let _ = fs::remove_dir_all(&work);
     result
+}
+
+/// Keeps the original export next to the database (imports/ folder), so it can be re-imported
+/// if the parsing improves. Best effort: a failure here never stops the import.
+fn keep_raw_copy(conn: &Connection, kind: &str, ext: &str, file: &Path) {
+    let Some(dbp) = conn.path().filter(|p| !p.is_empty()) else { return };
+    let Some(dir) = Path::new(dbp).parent().map(|d| d.join("imports")) else { return };
+    if fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let _ = fs::copy(file, dir.join(format!("{}-{}.{}", kind, ts, if ext.is_empty() { "bin" } else { ext })));
 }
 
 fn run_import(conn: &Connection, kind: &str, ext: &str, file: &Path, work: &Path) -> Value {
@@ -90,14 +118,16 @@ fn run_import(conn: &Connection, kind: &str, ext: &str, file: &Path, work: &Path
     match kind {
         "spotify" => match spotify::import_path(conn, &p) {
             Ok(s) => json!({"ok": true, "message": format!(
-                "Spotify: {} new plays added ({} rows read from {} file(s), {} skipped{}).",
-                s.inserted, s.rows_seen, s.files, s.skipped, range(&s.first, &s.last))}),
+                "Spotify: {} new plays added ({} rows read from {} file(s), {} skipped{}){}.",
+                s.inserted, s.rows_seen, s.files, s.skipped, range(&s.first, &s.last),
+                if s.replaced_live > 0 { format!("; {} plays the tracker had already recorded were replaced by the export's exact rows", s.replaced_live) } else { String::new() })}),
             Err(e) => fail(e),
         },
         "youtube" => match youtube::import_path(conn, &p) {
             Ok(s) => json!({"ok": true, "message": format!(
-                "YouTube: {} new videos added ({} rows read from {} file(s), {} skipped{}).",
-                s.inserted, s.rows_seen, s.files, s.skipped_bad, range(&s.first, &s.last))}),
+                "YouTube: {} new videos added ({} rows read from {} file(s); {} unreadable, {} ads/YouTube Music left out{}){}.",
+                s.inserted, s.rows_seen, s.files, s.skipped_bad, s.filtered, range(&s.first, &s.last),
+                if s.assumed_local > 0 { format!(". {} dates had an unknown time zone and were read as this PC's time", s.assumed_local) } else { String::new() })}),
             Err(e) => fail(e),
         },
         _ => fail("unknown import kind"),
@@ -112,6 +142,8 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
     }
     let mut lines: Vec<String> = Vec::new();
     let res = (|| -> Result<(), String> {
+        // ATTACH cannot run inside a transaction, the copying can: all or nothing.
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
         let tables: Vec<String> = {
             let mut st = conn
                 .prepare("SELECT name FROM old.sqlite_master WHERE type='table'")
@@ -149,6 +181,7 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
             let after: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM main.{}", t), [], |r| r.get(0)).unwrap_or(0);
             lines.push(format!("{} {}", after - before, t.replace('_', " ")));
         }
+        tx.commit().map_err(|e| e.to_string())?;
         Ok(())
     })();
     let _ = conn.execute("DETACH DATABASE old", []);
@@ -159,9 +192,8 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
 }
 
 /// POST /api/github with {"user": "...", "token": "..."(optional, used for this sync only)}.
-pub fn github_sync(conn: &Connection, body: &Path) -> Value {
-    let text = fs::read_to_string(body).unwrap_or_default();
-    let v: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+pub fn github_sync_body(conn: &Connection, text: &str) -> Value {
+    let v: Value = serde_json::from_str(text).unwrap_or(Value::Null);
     let user = v.get("user").and_then(Value::as_str).map(|s| s.trim().trim_start_matches('@').to_string()).filter(|s| !s.is_empty());
     let token = v.get("token").and_then(Value::as_str).map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
     let client = github::Client::with_token(token);

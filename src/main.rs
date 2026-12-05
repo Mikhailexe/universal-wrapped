@@ -182,7 +182,7 @@ fn main() {
                 } else {
                     let parts: Vec<&str> = m.split('-').collect();
                     match (parts.first().and_then(|y| y.parse::<i32>().ok()), parts.get(1).and_then(|mo| mo.parse::<u32>().ok())) {
-                        (Some(y), Some(mo)) if (1..=12).contains(&mo) => Some((y, mo)),
+                        (Some(y), Some(mo)) if (1..=12).contains(&mo) && (2000..=2100).contains(&y) => Some((y, mo)),
                         _ => {
                             eprintln!("Bad --month value \"{}\". Use YYYY-MM, for example 2026-11.", m);
                             std::process::exit(1);

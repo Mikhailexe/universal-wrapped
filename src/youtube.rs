@@ -17,6 +17,10 @@ pub struct ImportStats {
     pub rows_seen: usize,
     pub inserted: usize,
     pub skipped_bad: usize,
+    /// Entries left out on purpose: ads and YouTube Music plays.
+    pub filtered: usize,
+    /// HTML dates whose time zone name was not recognised and were read as this PC's local time.
+    pub assumed_local: usize,
     pub first: Option<String>,
     pub last: Option<String>,
 }
@@ -27,6 +31,14 @@ struct Watch {
     watched_at: String, // RFC3339 UTC
     title: String,
     channel: String,
+    tz_assumed: bool,
+}
+
+enum Entry {
+    Ok(Watch),
+    /// Ad or YouTube Music: not a video the user watched.
+    Filtered,
+    Bad,
 }
 
 pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String> {
@@ -52,9 +64,13 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
         rows_seen: 0,
         inserted: 0,
         skipped_bad: 0,
+        filtered: 0,
+        assumed_local: 0,
         first: None,
         last: None,
     };
+    // One transaction per import: fast, and a crash leaves nothing half-written.
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     for f in &files {
         let text = std::fs::read_to_string(f)
             .map_err(|e| format!("cannot read {}: {}", f.display(), e))?;
@@ -67,7 +83,11 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
         for w in watches {
             stats.rows_seen += 1;
             match w {
-                Some(w) => {
+                Entry::Filtered => stats.filtered += 1,
+                Entry::Ok(w) => {
+                    if w.tz_assumed {
+                        stats.assumed_local += 1;
+                    }
                     let changed = conn
                         .execute(
                             "INSERT OR IGNORE INTO youtube_watches (video_id, watched_at, title, channel, week)
@@ -83,10 +103,11 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
                         stats.last = Some(w.watched_at.clone());
                     }
                 }
-                None => stats.skipped_bad += 1,
+                Entry::Bad => stats.skipped_bad += 1,
             }
         }
     }
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(stats)
 }
 
@@ -136,8 +157,12 @@ fn collect_history_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
             collect_history_files(&p, out);
         } else if let Some(name) = p.file_name().and_then(|n| n.to_str()) {
             let lower = name.to_lowercase();
-            if lower.starts_with("watch-history")
-                && (lower.ends_with(".json") || lower.ends_with(".html"))
+            // Takeout translates file names (Arabic: "سجل المشاهدة"), so accept those too.
+            let is_history = lower.starts_with("watch-history")
+                || lower.starts_with("watch history")
+                || lower.starts_with("سجل المشاهدة")
+                || lower.starts_with("سجل مشاهدة");
+            if is_history && (lower.ends_with(".json") || lower.ends_with(".html"))
             {
                 out.push(p);
             }
@@ -147,7 +172,7 @@ fn collect_history_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 
 /// Takeout JSON: [{"title":"Watched X","titleUrl":"...watch?v=ID",
 /// "subtitles":[{"name":"Channel"}],"time":"2026-12-04T15:04:15.000Z", ...}, ...]
-fn parse_json(text: &str) -> Vec<Option<Watch>> {
+fn parse_json(text: &str) -> Vec<Entry> {
     let v: Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(_) => return Vec::new(),
@@ -156,38 +181,58 @@ fn parse_json(text: &str) -> Vec<Option<Watch>> {
         Some(a) => a,
         None => return Vec::new(),
     };
-    arr.iter()
-        .map(|item| {
-            let url = item.get("titleUrl").and_then(Value::as_str)?;
-            let video_id = video_id_from_url(url)?;
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .strip_prefix("Watched ")
-                .unwrap_or("")
-                .to_string();
-            if title.is_empty() {
-                return None;
-            }
-            let channel = item
-                .get("subtitles")
-                .and_then(Value::as_array)
-                .and_then(|s| s.first())
-                .and_then(|s| s.get("name"))
-                .and_then(Value::as_str)
-                .unwrap_or("")
-                .to_string();
-            let time = item.get("time").and_then(Value::as_str)?;
-            let watched_at = DateTime::parse_from_rfc3339(time).ok()?.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-            Some(Watch { video_id, watched_at, title, channel })
-        })
-        .collect()
+    arr.iter().map(parse_json_item).collect()
+}
+
+/// Takeout writes the title as "Watched <title>" in the account's language, so the prefix is
+/// removed when it is a known one and otherwise the title is kept whole.
+const WATCH_PREFIXES: &[&str] = &["Watched ", "شاهدت ", "Gesehen: ", "Vu : ", "Visto: ", "Visualizzato: "];
+
+fn strip_watch_prefix(t: &str) -> String {
+    for p in WATCH_PREFIXES {
+        if let Some(r) = t.strip_prefix(p) {
+            return r.trim().to_string();
+        }
+    }
+    t.trim().to_string()
+}
+
+fn parse_json_item(item: &Value) -> Entry {
+    let Some(url) = item.get("titleUrl").and_then(Value::as_str) else { return Entry::Bad };
+    if url.contains("music.youtube.com")
+        || item.get("header").and_then(Value::as_str) == Some("YouTube Music")
+    {
+        return Entry::Filtered;
+    }
+    // Ads carry a "details" list such as [{"name":"From Google Ads"}].
+    if item
+        .get("details")
+        .and_then(Value::as_array)
+        .map_or(false, |d| d.iter().any(|x| x.get("name").and_then(Value::as_str).map_or(false, |n| n.to_lowercase().contains("ads") || n.contains("إعلان"))))
+    {
+        return Entry::Filtered;
+    }
+    let Some(video_id) = video_id_from_url(url) else { return Entry::Bad };
+    let title = strip_watch_prefix(item.get("title").and_then(Value::as_str).unwrap_or(""));
+    if title.is_empty() || title.starts_with("http") {
+        return Entry::Bad;
+    }
+    let channel = item
+        .get("subtitles")
+        .and_then(Value::as_array)
+        .and_then(|s| s.first())
+        .and_then(|s| s.get("name"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    let Some(time) = item.get("time").and_then(Value::as_str) else { return Entry::Bad };
+    let Some(t) = DateTime::parse_from_rfc3339(time).ok() else { return Entry::Bad };
+    Entry::Ok(Watch { video_id, watched_at: t.format("%Y-%m-%dT%H:%M:%SZ").to_string(), title, channel, tz_assumed: false })
 }
 
 /// Takeout HTML: repeated blocks of a video link, a channel link, then a
 /// timestamp line, all inside one div.
-fn parse_html(text: &str) -> Vec<Option<Watch>> {
+fn parse_html(text: &str) -> Vec<Entry> {
     let mut out = Vec::new();
     let mut rest = text;
     while let Some(pos) = rest.find("watch?v=") {
@@ -206,9 +251,17 @@ fn parse_html(text: &str) -> Vec<Option<Watch>> {
     out
 }
 
-fn parse_html_cell(cell: &str) -> Option<Watch> {
+fn parse_html_cell(cell: &str) -> Entry {
+    let Some(w) = parse_html_cell_inner(cell) else { return Entry::Bad };
+    w
+}
+
+fn parse_html_cell_inner(cell: &str) -> Option<Entry> {
     let links = extract_links(cell);
     let (video_url, title) = links.first()?;
+    if video_url.contains("music.youtube.com") || cell.contains("From Google Ads") {
+        return Some(Entry::Filtered);
+    }
     let video_id = video_id_from_url(video_url)?;
     let channel = links
         .iter()
@@ -223,13 +276,14 @@ fn parse_html_cell(cell: &str) -> Option<Watch> {
         .filter(|l| !l.is_empty())
         .last()?
         .to_string();
-    let watched_at = parse_takeout_date(&date_line)?;
-    Some(Watch {
+    let (watched_at, tz_assumed) = parse_takeout_date(&date_line)?;
+    Some(Entry::Ok(Watch {
         video_id,
         watched_at,
         title: decode_entities(title),
         channel: decode_entities(&channel),
-    })
+        tz_assumed,
+    }))
 }
 
 /// All (href, inner text) links in a fragment.
@@ -266,16 +320,49 @@ fn video_id_from_url(url: &str) -> Option<String> {
     }
 }
 
-/// "Dec 4, 2026, 3:04:15 PM EET" -> RFC3339 UTC, reading the clock as local time.
-fn parse_takeout_date(s: &str) -> Option<String> {
-    // Drop a trailing timezone token ("EET", "GMT+2", ...); chrono cannot parse those.
-    let body = match s.rsplit_once(' ') {
-        Some((head, tz)) if tz.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '+' || c == '-' || c == ':') => head,
-        _ => s,
+/// UTC offset in seconds for the zone names Takeout prints ("EET", "GMT+2", "UTC+02:00").
+fn tz_offset_secs(tz: &str) -> Option<i64> {
+    let t = tz.trim();
+    match t {
+        "UTC" | "GMT" | "Z" | "WET" => return Some(0),
+        "EET" | "CEST" => return Some(2 * 3600),
+        "EEST" | "MSK" => return Some(3 * 3600),
+        "CET" | "BST" | "WEST" => return Some(3600),
+        "EST" => return Some(-5 * 3600),
+        "EDT" | "CDT" => return Some(-4 * 3600 - if t == "CDT" { 3600 } else { 0 }),
+        "MST" => return Some(-7 * 3600),
+        "MDT" | "PDT" => return Some(if t == "MDT" { -6 * 3600 } else { -7 * 3600 }),
+        "PST" => return Some(-8 * 3600),
+        _ => {}
+    }
+    let rest = t.strip_prefix("GMT").or_else(|| t.strip_prefix("UTC"))?;
+    let (sign, digits) = match rest.chars().next()? {
+        '+' => (1, &rest[1..]),
+        '-' | '\u{2212}' => (-1, &rest[rest.chars().next()?.len_utf8()..]),
+        _ => return None,
     };
-    let naive = NaiveDateTime::parse_from_str(body, "%b %e, %Y, %I:%M:%S %p").ok()?;
+    let (h, m) = match digits.split_once(':') {
+        Some((h, m)) => (h.parse::<i64>().ok()?, m.parse::<i64>().ok()?),
+        None => (digits.parse::<i64>().ok()?, 0),
+    };
+    Some(sign * (h * 3600 + m * 60))
+}
+
+/// "Dec 4, 2026, 3:04:15 PM EET" -> (RFC3339 UTC, assumed_local). The zone name is used when it
+/// is recognised; otherwise the clock is read as this PC's local time and the flag is set.
+fn parse_takeout_date(s: &str) -> Option<(String, bool)> {
+    let (body, tz) = match s.rsplit_once(' ') {
+        Some((_, "AM" | "PM")) => (s, None),
+        Some((head, tz)) if tz.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '+' || c == '-' || c == ':' || c == '\u{2212}') => (head, Some(tz)),
+        _ => (s, None),
+    };
+    let naive = NaiveDateTime::parse_from_str(&body.replace('\u{202f}', " "), "%b %e, %Y, %I:%M:%S %p").ok()?;
+    if let Some(off) = tz.and_then(tz_offset_secs) {
+        let utc = naive - chrono::Duration::seconds(off);
+        return Some((utc.format("%Y-%m-%dT%H:%M:%SZ").to_string(), false));
+    }
     let local = Local.from_local_datetime(&naive).earliest()?;
-    Some(local.format("%Y-%m-%dT%H:%M:%SZ").to_string())
+    Some((local.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%SZ").to_string(), true))
 }
 
 fn strip_tags(s: &str) -> String {
@@ -315,10 +402,13 @@ mod tests {
         std::fs::write(&f, include_str!("../tests/fixtures/watch-history.json")).unwrap();
         let stats = import_path(&c, f.to_str().unwrap()).unwrap();
         assert_eq!(stats.files, 1);
-        assert_eq!(stats.inserted, 3);
+        assert_eq!(stats.inserted, 3); // Rick Astley, Fireship, the Arabic-titled one
         assert_eq!(stats.skipped_bad, 1); // the removed video
+        assert_eq!(stats.filtered, 2); // YouTube Music entry and the ad
         let n: i64 = c.query_row("SELECT COUNT(*) FROM youtube_watches", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 3);
+        let ar: String = c.query_row("SELECT title FROM youtube_watches WHERE video_id = 'abcdefghijk'", [], |r| r.get(0)).unwrap();
+        assert_eq!(ar, "فيديو تجريبي");
         let title: String = c
             .query_row("SELECT title FROM youtube_watches WHERE video_id = 'dQw4w9WgXcQ'", [], |r| r.get(0))
             .unwrap();
@@ -351,10 +441,41 @@ mod tests {
     }
 
     #[test]
-    fn takeout_date() {
-        // Parsed as local time; only check shape, not the exact hour.
-        let s = parse_takeout_date("Dec 4, 2026, 3:04:15 PM EET").unwrap();
-        assert!(s.starts_with("2026-12-04T"), "got {}", s);
+    fn takeout_date_uses_the_zone_name() {
+        assert_eq!(parse_takeout_date("Dec 4, 2026, 3:04:15 PM EET").unwrap(), ("2026-12-04T13:04:15Z".to_string(), false));
+        assert_eq!(parse_takeout_date("Dec 4, 2026, 3:04:15 PM GMT+2").unwrap(), ("2026-12-04T13:04:15Z".to_string(), false));
+        assert_eq!(parse_takeout_date("Dec 4, 2026, 3:04:15 AM UTC-05:30").unwrap(), ("2026-12-04T08:34:15Z".to_string(), false));
+        assert_eq!(parse_takeout_date("Dec 4, 2026, 3:04:15 PM GMT").unwrap().0, "2026-12-04T15:04:15Z");
+        // Unknown zone name or none at all: read as local time and flagged.
+        let (s, assumed) = parse_takeout_date("Dec 4, 2026, 3:04:15 PM XYZ").unwrap();
+        assert!(assumed && s.starts_with("2026-12-0"), "got {}", s);
+        let (_, assumed) = parse_takeout_date("Dec 4, 2026, 3:04:15 PM").unwrap();
+        assert!(assumed);
         assert!(parse_takeout_date("not a date").is_none());
+    }
+
+    #[test]
+    fn html_music_and_ads_are_filtered() {
+        let html = r#"<div class="c"><a href="https://music.youtube.com/watch?v=musicmusic1">Song</a><br><a href="https://www.youtube.com/channel/UC1">Band</a><br>Dec 4, 2026, 3:04:15 PM EET</div>
+<div class="c"><a href="https://www.youtube.com/watch?v=adadadadad1">Ad</a><br><a href="https://www.youtube.com/channel/UC2">Brand</a><br>From Google Ads<br>Dec 4, 2026, 3:05:15 PM EET</div>
+<div class="c"><a href="https://www.youtube.com/watch?v=realrealrea">Real</a><br><a href="https://www.youtube.com/channel/UC3">Chan</a><br>Dec 4, 2026, 3:06:15 PM EET</div>"#;
+        let e = parse_html(html);
+        assert_eq!(e.len(), 3);
+        assert!(matches!(e[0], Entry::Filtered));
+        assert!(matches!(e[1], Entry::Filtered));
+        match &e[2] {
+            Entry::Ok(w) => assert_eq!(w.watched_at, "2026-12-04T13:06:15Z"),
+            _ => panic!("real video must be kept"),
+        }
+    }
+
+    #[test]
+    fn translated_file_names_are_found() {
+        let dir = std::env::temp_dir().join("wrapped-yt-names-test/Takeout/history");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("سجل المشاهدة.json"), "[]").unwrap();
+        let mut out = Vec::new();
+        collect_history_files(dir.parent().unwrap(), &mut out);
+        assert_eq!(out.len(), 1);
     }
 }

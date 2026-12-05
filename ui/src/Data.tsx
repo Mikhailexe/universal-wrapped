@@ -47,7 +47,7 @@ export default function DataView({ onBack }: { onBack: () => void }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg>(null);
   const refresh = () => {
-    fetch("/api/recap?scope=year").then((r) => r.json()).then((d) => setInfo(d.db ?? null)).catch(() => setInfo(null));
+    fetch("/api/info").then((r) => r.json()).then((d) => setInfo(d.db ?? null)).catch(() => setInfo(null));
   };
   useEffect(refresh, []);
   const sync = async () => {

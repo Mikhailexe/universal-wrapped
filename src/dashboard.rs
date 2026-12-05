@@ -49,6 +49,22 @@ pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value
     }))
 }
 
+/// Database path and row counts only (cheap; used by the Data page).
+fn db_info(conn: &Connection) -> Value {
+    let count = |sql: &str| -> i64 { conn.query_row(sql, [], |r| r.get(0)).unwrap_or(0) };
+    let path = conn
+        .path()
+        .map(|p| std::fs::canonicalize(p).map(|c| c.to_string_lossy().trim_start_matches(r"\\?\").to_string()).unwrap_or_else(|_| p.to_string()))
+        .unwrap_or_default();
+    json!({"db": {
+        "path": path,
+        "samples": count("SELECT COUNT(*) FROM samples"),
+        "github_commits": count("SELECT COUNT(*) FROM github_commits"),
+        "spotify_plays": count("SELECT COUNT(*) FROM spotify_plays"),
+        "youtube_watches": count("SELECT COUNT(*) FROM youtube_watches"),
+    }})
+}
+
 fn parse_scope(query: &str) -> Result<Scope, String> {
     let mut scope = "week".to_string();
     let mut month = String::new();
@@ -92,6 +108,8 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     match path {
         "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
+        "/api/info" => ("200 OK", "application/json; charset=utf-8", db_info(conn).to_string()),
+        "/api/status" => ("200 OK", "application/json; charset=utf-8", crate::tracker::status_json().to_string()),
         "/api/recap" => match parse_scope(query).and_then(|s| recap_json(conn, s, 8)) {
             Ok(v) => ("200 OK", "application/json; charset=utf-8", v.to_string()),
             Err(e) => ("400 Bad Request", "application/json; charset=utf-8", json!({"error": e}).to_string()),
@@ -117,6 +135,15 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &str) {
         body
     );
     let _ = s.write_all(resp.as_bytes());
+}
+
+/// Exact match on the host name (any port): "127.0.0.1.evil.com" must not pass.
+pub fn host_is_local(h: &str) -> bool {
+    let name = match h.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""),
+        None => h.rsplit_once(':').map_or(h, |(n, _)| n),
+    };
+    matches!(name.to_ascii_lowercase().as_str(), "127.0.0.1" | "localhost" | "::1")
 }
 
 const MAX_UPLOAD: u64 = 2_000_000_000;
@@ -153,7 +180,7 @@ fn handle(conn: &Connection, mut s: TcpStream) {
         })
     };
     // Reject requests whose Host is not localhost (DNS rebinding protection).
-    let host_ok = header("host").map(|h| h.starts_with("127.0.0.1") || h.starts_with("localhost")).unwrap_or(false);
+    let host_ok = header("host").map(|h| host_is_local(&h)).unwrap_or(false);
     if !host_ok {
         return respond(&mut s, "403 Forbidden", "text/plain; charset=utf-8", "bad host");
     }
@@ -166,6 +193,20 @@ fn handle(conn: &Connection, mut s: TcpStream) {
         let len: u64 = header("content-length").and_then(|v| v.parse().ok()).unwrap_or(0);
         if len > MAX_UPLOAD {
             return respond(&mut s, "413 Payload Too Large", "application/json; charset=utf-8", &json!({"ok": false, "error": "File too large (limit 2 GB)."}).to_string());
+        }
+        let path0 = target.split('?').next().unwrap_or("");
+        if path0 == "/api/github" {
+            // Small JSON body that may hold a token: read from memory only, never written to disk.
+            if len > 65536 {
+                return respond(&mut s, "413 Payload Too Large", "application/json; charset=utf-8", &json!({"ok": false, "error": "body too large"}).to_string());
+            }
+            let mut body: Vec<u8> = head[end + 4..].iter().take(len as usize).cloned().collect();
+            while (body.len() as u64) < len {
+                let n = match s.read(&mut buf) { Ok(n) if n > 0 => n, _ => break };
+                body.extend_from_slice(&buf[..n.min(len as usize - body.len())]);
+            }
+            let out = crate::ingest::github_sync_body(conn, &String::from_utf8_lossy(&body));
+            return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
         }
         let tmp = std::env::temp_dir().join(format!(
             "wrapped-upload-{}-{}.bin",
@@ -196,7 +237,6 @@ fn handle(conn: &Connection, mut s: TcpStream) {
         let path = target.split('?').next().unwrap_or("");
         let out = match path {
             "/api/import" => crate::ingest::import_upload(conn, target, &tmp),
-            "/api/github" => crate::ingest::github_sync(conn, &tmp),
             _ => json!({"ok": false, "error": "not found"}),
         };
         let _ = std::fs::remove_file(&tmp);
@@ -208,8 +248,23 @@ fn handle(conn: &Connection, mut s: TcpStream) {
 
 /// Opens the database file and serves it (used by the desktop app).
 pub fn serve_path(db_path: &str, port: u16) -> Result<(), String> {
-    let conn = crate::db::open(db_path).map_err(|e| format!("cannot open database {}: {}", db_path, e))?;
-    serve(&conn, port, None)
+    // Fail early if the file cannot be opened; then every request gets its own connection on its
+    // own thread, so a big import does not freeze the page (SQLite WAL lets readers continue).
+    crate::db::open(db_path).map_err(|e| format!("cannot open database {}: {}", db_path, e))?;
+    let listener = TcpListener::bind(("127.0.0.1", port))
+        .map_err(|e| format!("cannot listen on 127.0.0.1:{}: {}", port, e))?;
+    if let Ok(addr) = listener.local_addr() {
+        println!("Dashboard: http://{}  (Ctrl+C to stop)", addr);
+    }
+    for stream in listener.incoming().flatten() {
+        let p = db_path.to_string();
+        std::thread::spawn(move || {
+            if let Ok(conn) = crate::db::open(&p) {
+                handle(&conn, stream);
+            }
+        });
+    }
+    Ok(())
 }
 
 pub fn serve(conn: &Connection, port: u16, max_requests: Option<usize>) -> Result<(), String> {
@@ -264,5 +319,18 @@ mod tests {
         assert_eq!(route(&c, "GET", "/api/recap?scope=zzz").0, "400 Bad Request");
         assert_eq!(route(&c, "GET", "/nope").0, "404 Not Found");
         assert_eq!(route(&c, "POST", "/").0, "405 Method Not Allowed");
+    }
+
+    #[test]
+    fn host_check_is_exact() {
+        assert!(host_is_local("127.0.0.1:8787"));
+        assert!(host_is_local("localhost:8787"));
+        assert!(host_is_local("localhost"));
+        assert!(host_is_local("[::1]:8787"));
+        assert!(!host_is_local("127.0.0.1.evil.com"));
+        assert!(!host_is_local("127.0.0.1.evil.com:8787"));
+        assert!(!host_is_local("localhost.evil.com:8787"));
+        assert!(!host_is_local("evil.com"));
+        assert!(!host_is_local(""));
     }
 }

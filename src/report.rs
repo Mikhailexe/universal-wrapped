@@ -15,17 +15,19 @@ pub fn top_apps(
     let mut stmt = conn.prepare(
         "SELECT ts, app FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id",
     )?;
-    let rows: Vec<(i64, String)> = stmt
-        .query_map(params![from_ts, to_ts], |r| Ok((r.get(0)?, r.get(1)?)))?
-        .collect::<Result<_, _>>()?;
-
+    // Streamed: only the previous row is held, not the whole table (hundreds of thousands of rows).
     let mut totals: HashMap<String, i64> = HashMap::new();
-    for (i, (ts, app)) in rows.iter().enumerate() {
-        let gap = match rows.get(i + 1) {
-            Some((next, _)) => (next - ts).min(max_gap),
-            None => max_gap,
-        };
-        *totals.entry(app.clone()).or_insert(0) += gap.max(0);
+    let mut prev: Option<(i64, String)> = None;
+    let mut rows = stmt.query(params![from_ts, to_ts])?;
+    while let Some(r) = rows.next()? {
+        let (ts, app): (i64, String) = (r.get(0)?, r.get(1)?);
+        if let Some((pts, papp)) = prev.take() {
+            *totals.entry(papp).or_insert(0) += (ts - pts).min(max_gap).max(0);
+        }
+        prev = Some((ts, app));
+    }
+    if let Some((_, papp)) = prev {
+        *totals.entry(papp).or_insert(0) += max_gap.max(0);
     }
     let mut v: Vec<(String, i64)> = totals.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));

@@ -179,3 +179,14 @@ The app now opens on Stats (Wrapped is one click away; `#view=wrapped` in the ad
 ## Data page (no command line)
 
 In the desktop app, Stats > "Add data" opens the Data page: pick your Spotify export ZIP, a YouTube Takeout file (ZIP/JSON/HTML), sync GitHub by username (an optional token is used for that sync only and is never saved), or merge an older `wrapped.db`. Files are chosen with a file picker; drag-and-drop is not supported. The desktop app uses `wrapped.db` next to the exe if one exists, otherwise `%APPDATA%\UniversalWrapped\wrapped.db`, so `WRAPPED_DB` is not needed.
+
+## Known limits and data rules
+
+- Imports run in one transaction each and the database uses WAL, so a failed import leaves nothing half-written and the tracker keeps writing during an import.
+- The original Spotify/YouTube file you pick is copied to an `imports` folder next to `wrapped.db`, so it can be re-imported if parsing improves.
+- Spotify: a play recorded by the tracker and then found in an export (same song, end times within 2 minutes) is counted once; the export row wins. Known limit: a song on repeat (same track back to back) is seen as one listen by the live tracker, because the media session gives no play position.
+- YouTube: ads and YouTube Music entries are left out. Titles are read in any language; HTML dates need an English month name ("Dec 4, 2026, 3:04:15 PM EET"), other languages are reported as unreadable. A zone name that is not recognised is read as this PC's time.
+- GitHub: commits are read from each repo's default branch only. Repos listed: owned, collaborator and organization repos (with a token; without one only the user's public repos).
+- Screen time: the desktop app stops recording after 5 minutes without keyboard/mouse input. Windows from some apps (UWP) show as `ApplicationFrameHost.exe`; processes that cannot be inspected show as `(protected process)`.
+- The local server answers only for Host `127.0.0.1`/`localhost`, and POST requests need a custom header.
+- The weekly `week` column in the CLI summaries uses UTC; the dashboard uses local days.

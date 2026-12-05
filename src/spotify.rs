@@ -23,6 +23,8 @@ pub struct ImportStats {
     pub rows_seen: usize,
     pub inserted: usize,
     pub skipped: usize,
+    /// Rows recorded live by the tracker that the export replaced (same song, within 2 minutes).
+    pub replaced_live: usize,
     pub first: Option<String>,
     pub last: Option<String>,
 }
@@ -54,7 +56,9 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
     }
     files.sort();
 
-    let mut st = ImportStats { files: 0, rows_seen: 0, inserted: 0, skipped: 0, first: None, last: None };
+    let mut st = ImportStats { files: 0, rows_seen: 0, inserted: 0, skipped: 0, replaced_live: 0, first: None, last: None };
+    // One transaction for the whole import: much faster, and a crash leaves nothing half-written.
+    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     for f in &files {
         let text = std::fs::read_to_string(f).map_err(|e| format!("cannot read {}: {}", f.display(), e))?;
         let v: Value = serde_json::from_str(&text)
@@ -65,10 +69,11 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
             st.rows_seen += 1;
             match parse_play(item) {
                 Some(pl) => {
+                    st.replaced_live += drop_live_duplicates(conn, &pl).map_err(|e| e.to_string())?;
                     let n = conn
                         .execute(
-                            "INSERT OR IGNORE INTO spotify_plays (ended_at, artist, track, album, ms_played, week)
-                             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                            "INSERT OR IGNORE INTO spotify_plays (ended_at, artist, track, album, ms_played, week, source)
+                             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'export')",
                             params![pl.ended_at, pl.artist, pl.track, pl.album, pl.ms, util::iso_week(&pl.ended_at)],
                         )
                         .map_err(|e| e.to_string())?;
@@ -84,8 +89,25 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
             }
         }
     }
+    tx.commit().map_err(|e| e.to_string())?;
     Ok(st)
 }
+
+/// The tracker may already have recorded the same listen (its end time is within seconds of the
+/// export's). The export is the more exact record, so the live row is removed to avoid counting
+/// the play twice. Only live rows are touched: two export rows of one song stay two plays.
+fn drop_live_duplicates(conn: &Connection, pl: &Play) -> rusqlite::Result<usize> {
+    let Ok(t) = DateTime::parse_from_rfc3339(&pl.ended_at) else { return Ok(0) };
+    let fmt = |d: DateTime<chrono::FixedOffset>| d.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let lo = fmt(t - chrono::Duration::seconds(DUP_WINDOW_S));
+    let hi = fmt(t + chrono::Duration::seconds(DUP_WINDOW_S));
+    conn.execute(
+        "DELETE FROM spotify_plays WHERE source = 'live' AND artist = ?1 AND track = ?2 AND ended_at BETWEEN ?3 AND ?4",
+        params![pl.artist, pl.track, lo, hi],
+    )
+}
+
+const DUP_WINDOW_S: i64 = 120;
 
 fn collect(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     let Ok(rd) = std::fs::read_dir(dir) else { return };
@@ -248,5 +270,29 @@ mod tests {
         let f = std::env::temp_dir().join("wrapped-sp-StreamingHistory0.json").join("StreamingHistory0.json");
         let st = import_path(&c, f.to_str().unwrap()).unwrap();
         assert_eq!(st.inserted, 0);
+    }
+
+    #[test]
+    fn export_replaces_live_row_of_same_play() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::init(&c).unwrap();
+        // A play the tracker recorded at 18:04:10, and one a different song.
+        c.execute("INSERT INTO spotify_plays VALUES ('2026-12-01T18:04:10Z','Daft Punk','One More Time','Discovery',200000,'2026-W49','live')", []).unwrap();
+        c.execute("INSERT INTO spotify_plays VALUES ('2026-12-01T18:04:12Z','Other','Else','',90000,'2026-W49','live')", []).unwrap();
+        let dir = std::env::temp_dir().join("wrapped-sp-dup-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("Streaming_History_Audio_2026.json");
+        std::fs::write(&f, r#"[{"ts":"2026-12-01T18:04:15Z","ms_played":210000,"master_metadata_track_name":"One More Time","master_metadata_album_artist_name":"Daft Punk","master_metadata_album_album_name":"Discovery"}]"#).unwrap();
+        let st = import_path(&c, f.to_str().unwrap()).unwrap();
+        assert_eq!(st.inserted, 1);
+        assert_eq!(st.replaced_live, 1);
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM spotify_plays", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2); // export row + the other song's live row
+        let ms: i64 = c.query_row("SELECT ms_played FROM spotify_plays WHERE track='One More Time'", [], |r| r.get(0)).unwrap();
+        assert_eq!(ms, 210000);
+        // Re-import: still two rows.
+        import_path(&c, f.to_str().unwrap()).unwrap();
+        let n: i64 = c.query_row("SELECT COUNT(*) FROM spotify_plays", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 2);
     }
 }

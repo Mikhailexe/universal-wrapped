@@ -108,19 +108,19 @@ fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Resu
         }
         Source::Youtube => {
             let mut st = conn
-                .prepare("SELECT watched_at, title, channel FROM youtube_watches WHERE watched_at >= ?1 AND watched_at < ?2 ORDER BY watched_at")
+                .prepare("SELECT watched_at, title, channel, video_id FROM youtube_watches WHERE watched_at >= ?1 AND watched_at < ?2 ORDER BY watched_at")
                 .map_err(e)?;
             let rows = st
-                .query_map(params![f, t], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?)))
+                .query_map(params![f, t], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
                 .map_err(e)?;
             for row in rows {
-                let (at, title, channel) = row.map_err(e)?;
+                let (at, title, channel, vid) = row.map_err(e)?;
                 let Some(ts) = parse_utc(&at) else { continue };
                 let mut items = vec![(0, title.clone(), channel.clone())];
                 if !channel.is_empty() {
                     items.push((1, channel.clone(), String::new()));
                 }
-                out.push(Ev { ts, w: 1, items, uniq: format!("{}\u{1}{}", title, channel) });
+                out.push(Ev { ts, w: 1, items, uniq: vid });
             }
         }
         Source::Github => {
@@ -164,6 +164,13 @@ fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Resu
         }
     }
     Ok(out)
+}
+
+/// Screen seconds in a range, streamed (no per-title rows kept in memory).
+fn screen_secs(conn: &Connection, from_ts: i64, to_ts: i64) -> Result<i64, String> {
+    crate::report::top_apps(conn, from_ts, to_ts, 30, usize::MAX)
+        .map(|v| v.iter().map(|(_, s)| *s).sum())
+        .map_err(|e| e.to_string())
 }
 
 fn day_start(d: NaiveDate) -> i64 {
@@ -263,14 +270,18 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
         None
     } else {
         let len = to_ts - from_ts;
-        let prev: i64 = load_events(conn, src, from_ts - len, from_ts)?.iter().map(|e| e.w).sum();
+        // The current period is usually still running; compare it with the same stretch of the
+        // previous one, not with the whole previous period.
+        let elapsed = (Local::now().timestamp().min(to_ts) - from_ts).clamp(0, len);
+        let (pf, pt) = (from_ts - len, from_ts - len + elapsed);
+        let prev: i64 = if matches!(src, Source::Screen) { screen_secs(conn, pf, pt)? } else { load_events(conn, src, pf, pt)?.iter().map(|e| e.w).sum() };
         if prev > 0 {
             Some(((total_w as f64 - prev as f64) / prev as f64 * 1000.0).round() / 10.0)
         } else {
             None
         }
     };
-    let change_note = change_pct.map(|c| if c == 0.0 { "same as the previous period".to_string() } else { format!("{} {}% vs the previous period", if c > 0.0 { "up" } else { "down" }, c.abs()) });
+    let change_note = change_pct.map(|c| if c == 0.0 { "same as the previous period".to_string() } else { format!("{} {}% vs the same stretch of the previous period", if c > 0.0 { "up" } else { "down" }, c.abs()) });
     let active_days = active.len() as i64;
 
     let kpis = match src {
@@ -353,10 +364,10 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
     let recent = recent_json(conn, src)?;
 
     // The same period in every source, for the "Beyond" strip.
-    let secs: i64 = load_events(conn, Source::Screen, from_ts, to_ts)?.iter().map(|e| e.w).sum();
+    let secs: i64 = screen_secs(conn, from_ts, to_ts)?;
     let count = |sql: &str| -> i64 { conn.query_row(sql, params![rfc3339_utc(from_ts), rfc3339_utc(to_ts)], |r| r.get(0)).unwrap_or(0) };
     let other = json!({
-        "spotify_ms": count("SELECT COALESCE(SUM(ms_played),0) FROM spotify_plays WHERE ended_at >= ?1 AND ended_at < ?2 AND ms_played >= 30000"),
+        "spotify_ms": count(&format!("SELECT COALESCE(SUM(ms_played),0) FROM spotify_plays WHERE ended_at >= ?1 AND ended_at < ?2 AND ms_played >= {}", MIN_MS)),
         "youtube_videos": count("SELECT COUNT(*) FROM youtube_watches WHERE watched_at >= ?1 AND watched_at < ?2"),
         "github_commits": count("SELECT COUNT(*) FROM github_commits WHERE committed_at >= ?1 AND committed_at < ?2"),
         "screen_secs": secs,
@@ -492,7 +503,7 @@ mod tests {
         let now = chrono::Utc::now();
         for (i, (a, t, ms)) in [("A", "x", 200_000), ("A", "x", 100_000), ("B", "y", 400_000), ("B", "y", 10_000)].iter().enumerate() {
             let at = (now - Duration::minutes(i as i64 * 5)).format("%Y-%m-%dT%H:%M:%SZ").to_string();
-            c.execute("INSERT INTO spotify_plays VALUES (?1,?2,?3,'alb',?4,'w')", params![at, a, t, ms]).unwrap();
+            c.execute("INSERT INTO spotify_plays (ended_at, artist, track, album, ms_played, week) VALUES (?1,?2,?3,'alb',?4,'w')", params![at, a, t, ms]).unwrap();
         }
         let v = stats_json(&c, "spotify", "all").unwrap();
         assert_eq!(v["kpis"][1]["value"], 3); // the 10 s play is a skip

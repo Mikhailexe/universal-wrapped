@@ -107,8 +107,8 @@ pub fn store(conn: &Connection, w: &Write) -> rusqlite::Result<()> {
         )?;
     }
     conn.execute(
-        "INSERT OR REPLACE INTO spotify_plays (ended_at, artist, track, album, ms_played, week)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        "INSERT OR REPLACE INTO spotify_plays (ended_at, artist, track, album, ms_played, week, source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'live')",
         params![w.play.ended_at, w.play.artist, w.play.track, w.play.album, w.play.ms, util::iso_week(&w.play.ended_at)],
     )?;
     Ok(())
