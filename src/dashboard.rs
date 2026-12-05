@@ -66,9 +66,7 @@ pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value
     Ok(json!({
         "db": {
             "path": path.clone(),
-        // A database this program is not reading, where an older version looked for one. Shown on
-        // every page rather than silently preferred.
-        "stray": crate::db::stray_databases(&path),
+            "stray": crate::db::stray_databases(&path),
             "samples": count("SELECT COUNT(*) FROM samples"),
             "last_sample_ts": count("SELECT COALESCE(MAX(ts),0) FROM samples"),
             "github_commits": count("SELECT COUNT(*) FROM github_commits"),
@@ -116,7 +114,9 @@ fn db_info(conn: &Connection) -> Value {
         // Shown on the Data page so a person can type it into the extension if a probe ever misses.
         "port": SERVING_PORT.load(Ordering::Relaxed),
         "db": {
-        "path": path,
+        "path": path.clone(),
+        // A database this program is not reading, where an older version looked for one.
+        "stray": crate::db::stray_databases(&path),
         "samples": count("SELECT COUNT(*) FROM samples"),
         "github_commits": count("SELECT COUNT(*) FROM github_commits"),
         "spotify_plays": count("SELECT COUNT(*) FROM spotify_plays"),
