@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { SiteIcon } from "./SiteIcon";
+import { Paper, Wordmark, fmtN } from "./Print";
 
 type Msg = { ok: boolean; text: string } | null;
 type Info = Record<string, number | string> | null;
@@ -23,6 +23,12 @@ async function post(url: string, body: BodyInit, ctype?: string): Promise<{ ok: 
   }
 }
 
+function Note({ m }: { m: Msg }) {
+  if (!m) return null;
+  return <div className={`p-msg${m.ok ? "" : " bad"}`}>{m.text}</div>;
+}
+
+/** One import, printed as a plate: what it takes, a hairline button, the outcome. */
 function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: string; accept: string; kind: string; onDone: () => void }) {
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -38,12 +44,14 @@ function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: 
     if (r.ok) onDone();
   };
   return (
-    <section className="glass d-card">
-      <h2>{title}</h2>
+    <section className="p-plate">
+      <h3>{title}</h3>
       <p>{hint}</p>
       <input ref={ref} type="file" accept={accept} hidden onChange={(e) => pick(e.target.files?.[0])} />
-      <button className="d-btn" disabled={busy} onClick={() => ref.current?.click()}>{busy ? "Importing… (big files take a minute)" : "Choose file"}</button>
-      {msg && <div className={msg.ok ? "d-ok" : "d-err"}>{msg.text}</div>}
+      <button className="p-btn" disabled={busy} onClick={() => ref.current?.click()}>
+        {busy ? "Importing, big files take a minute" : "Choose file"}
+      </button>
+      <Note m={msg} />
     </section>
   );
 }
@@ -51,7 +59,7 @@ function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: 
 type Site = { host: string; name: string; color: string; today_minutes: number; week_minutes: number; last_seen_s_ago: number | null; has_icon?: boolean; icon_at?: string | null };
 type SiteData = { sites: Site[]; seen: { host: string; week_minutes: number }[]; extension_reports: number };
 
-function SitesCard() {
+function Sites() {
   const [d, setD] = useState<SiteData | null>(null);
   const retriedIcon = useRef(false);
   const load = () =>
@@ -87,47 +95,51 @@ function SitesCard() {
   const sites = d?.sites ?? [];
   const seen = d?.seen ?? [];
   return (
-    <section className="glass d-card d-wide">
-      <h2>Websites</h2>
-      <p>
-        The browser extension reports the site you have in front, so it can be counted like an app. It sends the address and the
-        title to this app only; page contents are never read.
+    <section className="p-sec p-wide">
+      <div className="p-sechead">
+        <span className="p-lb">03 / Websites</span>
+        <span className="p-lb p-lb-2">{sites.length} tracked{d ? ` · ${d.extension_reports} reports` : ""}</span>
+      </div>
+      <p className="p-lede" style={{ marginTop: 0 }}>
+        The browser extension reports the site you have in front, so it can be counted like an app. It sends the address and the title to
+        this app only; page contents are never read.
       </p>
       {d && d.extension_reports === 0 && (
-        <p className="d-note">
-          Nothing reported yet. Install the extension from the <code>extension</code> folder in the project: open your browser's
+        <div className="p-gap">
+          <b>Nothing reported yet.</b> Install the extension from the <code>extension</code> folder in the project: open your browser's
           extensions page, turn on Developer mode, Load unpacked, pick that folder. Its README covers Chromium browsers.
-        </p>
+        </div>
       )}
       {sites.map((s) => (
-        <div className="site-row" key={s.host}>
-          <SiteIcon host={s.host} name={s.name} color={s.color} hasIcon={s.has_icon} />
-          <div className="site-main">
+        <div className="p-listrow" key={s.host}>
+          <i className="p-swatch" style={{ background: s.color }} />
+          <div className="nm">
             <input
-              className="site-name"
+              className="p-in"
+              style={{ fontSize: 13.5, padding: "3px 0", borderBottom: "1px dotted var(--l3)" }}
               defaultValue={s.name}
               onBlur={(e) => {
                 const v = e.target.value.trim();
                 if (v && v !== s.name) save(s, { name: v });
               }}
             />
-            <span className="site-host">{s.host} · {s.today_minutes} min today · {s.week_minutes} min in 7 days</span>
+            <span className="s">{s.host} · {s.today_minutes} min today · {s.week_minutes} min in 7 days</span>
           </div>
-          <input className="site-color" type="color" defaultValue={s.color} onChange={(e) => save(s, { color: e.target.value })} />
-          <button className="site-x" onClick={() => drop(s.host)} title="Stop tracking this site">Remove</button>
+          <input className="p-swatch-input" type="color" defaultValue={s.color} onChange={(e) => save(s, { color: e.target.value })} title="Colour for this site" />
+          <button className="p-btn p-btn-sm" onClick={() => drop(s.host)} title="Stop tracking this site">Remove</button>
         </div>
       ))}
       {seen.length > 0 && (
         <>
-          <p className="d-note">Seen but not tracked. Add one to give it a name and a colour of its own.</p>
+          <div className="p-lb p-lb-2" style={{ marginTop: 16 }}>Seen but not tracked</div>
           {seen.map((h) => (
-            <div className="site-row" key={h.host}>
-              <span className="site-icon site-icon-ghost">+</span>
-              <div className="site-main">
-                <span className="site-name-txt">{h.host}</span>
-                <span className="site-host">{h.week_minutes} min in 7 days</span>
+            <div className="p-listrow" key={h.host}>
+              <i className="p-swatch" style={{ border: "1px solid var(--l3)" }} />
+              <div className="nm">
+                <div className="t">{h.host}</div>
+                <span className="s">{h.week_minutes} min in 7 days</span>
               </div>
-              <button className="d-btn d-btn-sm" onClick={() => track(h.host)}>Track</button>
+              <button className="p-btn p-btn-sm" onClick={() => track(h.host)}>Track</button>
             </div>
           ))}
         </>
@@ -136,7 +148,7 @@ function SitesCard() {
   );
 }
 
-export default function DataView({ onBack }: { onBack: () => void }) {
+export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrapped" | "data") => void }) {
   const [info, setInfo] = useState<Info>(null);
   const [gh, setGh] = useState<GhLive | null>(null);
   const [user, setUser] = useState("");
@@ -147,13 +159,7 @@ export default function DataView({ onBack }: { onBack: () => void }) {
   const [confirm, setConfirm] = useState("");
   const [importsToo, setImportsToo] = useState(true);
   const [delMsg, setDelMsg] = useState<Msg>(null);
-  const del = async () => {
-    setDelMsg(null);
-    const r = await post("/api/delete", JSON.stringify({ scope, confirm, imports: importsToo }), "application/json");
-    setDelMsg(r);
-    setConfirm("");
-    if (r.ok) refresh();
-  };
+
   const refresh = () => {
     fetch("/api/info").then((r) => r.json()).then((d) => setInfo(d.db ?? null)).catch(() => setInfo(null));
   };
@@ -165,6 +171,7 @@ export default function DataView({ onBack }: { onBack: () => void }) {
     const t = setInterval(load, 20000);
     return () => clearInterval(t);
   }, []);
+
   const sync = async () => {
     setBusy(true);
     setMsg(null);
@@ -189,72 +196,179 @@ export default function DataView({ onBack }: { onBack: () => void }) {
     setMsg(r);
     setBusy(false);
   };
+  const del = async () => {
+    setDelMsg(null);
+    const r = await post("/api/delete", JSON.stringify({ scope, confirm, imports: importsToo }), "application/json");
+    setDelMsg(r);
+    setConfirm("");
+    if (r.ok) refresh();
+  };
+
   return (
-    <div className="d-wrap">
-      <header className="glass s-head">
-        <h1>Data</h1>
-        <div className="s-nav"><button onClick={onBack}>← Back to Stats</button></div>
-      </header>
-      <div className="d-grid">
-        <FileCard title="Spotify export" kind="spotify" accept=".zip,.json" onDone={refresh}
-          hint="Your 'Extended streaming history' download from Spotify (my_spotify_data.zip). Pick the ZIP as it is." />
-        <FileCard title="YouTube watch history" kind="youtube" accept=".zip,.json,.html" onDone={refresh}
-          hint="Google Takeout > YouTube > watch-history (.json or .html), or the whole Takeout ZIP." />
-        <section className="glass d-card">
-          <h2>GitHub</h2>
-          <p>
-            Username is enough for public activity. A token adds private repos and moves the refresh from every 15 minutes to
-            every 5. It is encrypted for your Windows account and kept on this PC; the app sends it to GitHub and nowhere else.
+    <Paper view="data" go={go}>
+      <div className="p-mast">
+        <div>
+          <span className="p-lb">Page 04 / The press</span>
+          <h1 className="p-disp">Data</h1>
+          <p className="p-ital">what comes in, and what never leaves</p>
+        </div>
+        <div>
+          <p style={{ margin: 0, fontSize: 12, lineHeight: 1.6, color: "var(--faint)" }}>
+            Imports are read once and written into one SQLite file on this PC. Nothing is uploaded, and there is no account to sign in to.
+            The tracker is the only source of live data, so its state sits in the top bar on every page.
           </p>
-          <input className="d-in" placeholder="GitHub username" value={user} onChange={(e) => setUser(e.target.value)} />
-          <input className="d-in" type="password" placeholder="Token (github_pat_...)" value={token} onChange={(e) => setToken(e.target.value)} />
-          <button className="d-btn" disabled={busy || !user.trim()} onClick={sync}>{busy ? "Syncing…" : "Sync GitHub"}</button>
-          <button className="d-btn d-btn-sm" disabled={busy || !token.trim()} onClick={saveToken}>Save token</button>
-          {gh?.token_stored && (
-            <button className="d-btn d-btn-sm" disabled={busy} onClick={forgetToken}>Forget token</button>
-          )}
-          <p className="d-note">
-            {gh?.token_stored
-              ? "A token is saved on this PC, encrypted for your Windows account. It is never shown again, here or anywhere."
-              : "No token saved: public data only, refreshed every 15 minutes."}
-          </p>
-          {msg && <div className={msg.ok ? "d-ok" : "d-err"}>{msg.text}</div>}
-          {gh && gh.mode !== "not set up" && (
-            <div className="d-note">
-              Live: {gh.mode}, every {gh.refresh_minutes} min.
-              {gh.last_ok_s_ago != null ? ` Last sync ${ago(gh.last_ok_s_ago)}.` : " No sync yet."}
-              {gh.busy ? " Syncing now…" : ""}
-              {gh.error ? ` Problem: ${gh.error}` : ""}
-            </div>
-          )}
-        </section>
-        <SitesCard />
-        <FileCard title="Add an old wrapped.db" kind="db" accept=".db,.sqlite" onDone={refresh}
-          hint="Merge data from a wrapped.db you made earlier. Existing data is kept, duplicates are skipped." />
+        </div>
       </div>
-      <section className="glass d-card d-info">
-        <h2>Where your data lives</h2>
-        {info ? <p><code>{String(info.path)}</code><br />{Object.entries(info).filter(([k, v]) => typeof v === "number" && k !== "last_sample_ts").map(([k, v]) => `${(v as number).toLocaleString()} ${k.replace(/_/g, " ")}`).join(" · ")}<br />Everything stays on this PC.</p> : <p>Loading…</p>}
+
+      <section className="p-sec p-wide">
+        <div className="p-sechead">
+          <span className="p-lb">01 / Imports</span>
+          <span className="p-lb p-lb-2">read once, kept locally</span>
+        </div>
+        <div className="p-grid3">
+          <FileCard title="Spotify export" kind="spotify" accept=".zip,.json" onDone={refresh}
+            hint="Your Extended streaming history download from Spotify (my_spotify_data.zip). Pick the ZIP as it is." />
+          <FileCard title="YouTube watch history" kind="youtube" accept=".zip,.json,.html" onDone={refresh}
+            hint="Google Takeout, YouTube, watch-history (.json or .html), or the whole Takeout ZIP." />
+          <FileCard title="An older wrapped.db" kind="db" accept=".db,.sqlite" onDone={refresh}
+            hint="Merge data from a wrapped.db you made earlier. Existing data is kept, duplicates are skipped." />
+        </div>
       </section>
-      <section className="glass d-card d-danger">
-        <h2>Export or delete your data</h2>
-        <p>Everything this app collected is in the file above. Export saves all of it as one JSON file you can keep.</p>
-        <a className="d-btn" href="/api/export">Export my data (JSON)</a>
-        <p>Deleting cannot be undone. Type DELETE to unlock the button.</p>
-        <select className="d-in" value={scope} onChange={(e) => setScope(e.target.value)}>
-          <option value="all">All collected data</option>
-          <option value="screen">Screen time samples</option>
-          <option value="spotify">Spotify plays</option>
-          <option value="youtube">YouTube watches</option>
-          <option value="github">GitHub data</option>
-        </select>
-        <input className="d-in" placeholder="type DELETE" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
-        <label className="d-check">
-          <input type="checkbox" checked={importsToo} onChange={(e) => setImportsToo(e.target.checked)} /> also delete the raw copies in the imports folder
-        </label>
-        <button className="d-btn d-del" disabled={confirm !== "DELETE"} onClick={del}>Delete {scope === "all" ? "everything" : scope}</button>
-        {delMsg && <div className={delMsg.ok ? "d-ok" : "d-err"}>{delMsg.text}</div>}
+
+      <section className="p-sec p-wide">
+        <div className="p-sechead">
+          <span className="p-lb">02 / GitHub</span>
+          <span className="p-lb p-lb-2">{gh?.token_stored ? "token saved on this PC" : "public data only"}</span>
+        </div>
+        <div className="p-grid2">
+          <div>
+            <p className="p-lede" style={{ marginTop: 0 }}>
+              A username is enough for public activity. A token adds private repos and moves the refresh from every 15 minutes to every 5.
+              It is encrypted for your Windows account and kept on this PC; the app sends it to GitHub and nowhere else.
+            </p>
+            <div style={{ marginTop: 14 }}>
+              <input className="p-in" placeholder="GitHub username" value={user} onChange={(e) => setUser(e.target.value)} />
+              <input className="p-in" style={{ marginTop: 10 }} type="password" placeholder="Token (github_pat_...)" value={token} onChange={(e) => setToken(e.target.value)} />
+            </div>
+            <div className="p-formrow">
+              <button className="p-btn" disabled={busy || !user.trim()} onClick={sync}>{busy ? "Syncing" : "Sync GitHub"}</button>
+              <button className="p-btn p-btn-sm" disabled={busy || !token.trim()} onClick={saveToken}>Save token</button>
+              {gh?.token_stored && <button className="p-btn p-btn-sm" disabled={busy} onClick={forgetToken}>Forget token</button>}
+            </div>
+            <Note m={msg} />
+          </div>
+          <div>
+            <div className="p-kvrow">
+              <div className="p-kv">
+                <span className="k">Mode</span>
+                <i className="lead" />
+                <span className="v p-num" style={{ fontSize: 14 }}>{gh ? gh.mode : "-"}</span>
+              </div>
+              <div className="note">Refresh every {gh?.refresh_minutes ?? 15} min while the app is open.</div>
+            </div>
+            <div className="p-kvrow">
+              <div className="p-kv">
+                <span className="k">Last sync</span>
+                <i className="lead" />
+                <span className="v p-num" style={{ fontSize: 14 }}>{gh?.last_ok_s_ago != null ? ago(gh.last_ok_s_ago) : "never"}</span>
+              </div>
+              {gh?.error && <div className="note" style={{ color: "var(--acc)" }}>{gh.error}</div>}
+            </div>
+            <div className="p-kvrow">
+              <div className="p-kv">
+                <span className="k">Token</span>
+                <i className="lead" />
+                <span className="v" style={{ fontSize: 12 }}>{gh?.token_stored ? "saved" : "none"}</span>
+              </div>
+              <div className="note">
+                {gh?.token_stored
+                  ? "Encrypted for your Windows account. It is never shown again, here or anywhere."
+                  : "Public data only, refreshed every 15 minutes."}
+              </div>
+            </div>
+          </div>
+        </div>
       </section>
-    </div>
+
+      <Sites />
+
+      <section className="p-sec p-wide">
+        <div className="p-sechead">
+          <span className="p-lb">04 / The file</span>
+          <span className="p-lb p-lb-2">everything stays on this PC</span>
+        </div>
+        {info ? (
+          <>
+            <div className="p-kvrow">
+              <div className="p-kv">
+                <span className="k">Location</span>
+                <i className="lead" />
+                <span className="v p-mono" style={{ fontSize: 11.5 }}>{String(info.path)}</span>
+              </div>
+            </div>
+            <div className="p-grid3" style={{ marginTop: 12 }}>
+              {Object.entries(info)
+                .filter(([k, v]) => typeof v === "number" && k !== "last_sample_ts")
+                .map(([k, v]) => (
+                  <div className="p-kvrow" key={k} style={{ borderBottom: 0 }}>
+                    <div className="p-kv">
+                      <span className="k">{k.replace(/_/g, " ")}</span>
+                      <i className="lead" />
+                      <span className="v p-num" style={{ fontSize: 14 }}>{fmtN(v as number)}</span>
+                    </div>
+                  </div>
+                ))}
+            </div>
+          </>
+        ) : (
+          <div className="p-empty">Loading…</div>
+        )}
+      </section>
+
+      <section className="p-sec p-wide">
+        <div className="p-sechead">
+          <span className="p-lb">05 / Export or delete</span>
+          <span className="p-lb p-lb-2">deleting cannot be undone</span>
+        </div>
+        <div className="p-grid2">
+          <div>
+            <p className="p-lede" style={{ marginTop: 0 }}>
+              Everything this app collected is in the file above. Export saves all of it as one JSON file you can keep, open and read.
+            </p>
+            <div className="p-formrow">
+              <a className="p-btn" href="/api/export">Export my data (JSON)</a>
+            </div>
+          </div>
+          <div className="p-plate" style={{ borderColor: "var(--acc)" }}>
+            <h3>Delete</h3>
+            <p>Type DELETE to unlock the button. This removes rows from the file above; the export is the only copy you can keep.</p>
+            <select className="p-sel" value={scope} onChange={(e) => setScope(e.target.value)}>
+              <option value="all">All collected data</option>
+              <option value="screen">Screen time samples</option>
+              <option value="spotify">Spotify plays</option>
+              <option value="youtube">YouTube watches</option>
+              <option value="github">GitHub data</option>
+            </select>
+            <input className="p-in" style={{ marginTop: 10 }} placeholder="type DELETE" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+            <label className="p-lb" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12, textTransform: "none", letterSpacing: "0.02em", fontFamily: '"Space Grotesk", system-ui, sans-serif', fontSize: 11.5 }}>
+              <input type="checkbox" checked={importsToo} onChange={(e) => setImportsToo(e.target.checked)} /> also delete the raw copies in the imports folder
+            </label>
+            <div className="p-formrow">
+              <button className="p-btn p-btn-acc" disabled={confirm !== "DELETE"} onClick={del}>Delete {scope === "all" ? "everything" : scope}</button>
+            </div>
+            <Note m={delMsg} />
+          </div>
+        </div>
+      </section>
+
+      <div className="p-foot">
+        <p><span className="p-lb">Where it lives</span>One SQLite file on this PC. The desktop app uses wrapped.db next to the exe when there is one, otherwise the file under AppData.</p>
+        <p><span className="p-lb">What is sent</span>GitHub requests go to GitHub and nowhere else. The extension posts the site in front to this app only. Nothing else leaves the machine.</p>
+        <p><span className="p-lb">Imports</span>Read once, written into the database. The raw copies stay in the imports folder until you delete them here.</p>
+        <p><span className="p-lb">Not available</span>Watch time on YouTube, app time before the tracker started, and anything done on another device.</p>
+      </div>
+
+      <Wordmark />
+    </Paper>
   );
 }

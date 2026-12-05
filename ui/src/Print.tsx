@@ -1,0 +1,130 @@
+import { useEffect, useRef, useState } from "react";
+import TrackerPill from "./Tracker";
+import "./fonts/fonts.css";
+import "./print.css";
+
+/** The print layer's shared furniture: one substrate, one top bar, one wordmark.
+ *
+ *  Every page sits on the same paper, so the theme lives on <html> and is set
+ *  before React paints: the first frame is already the right colour, and a
+ *  page that mounts later cannot flash the old background. */
+
+export type Theme = "dark" | "light";
+export type View = "stats" | "dashboard" | "wrapped" | "data";
+
+const THEME_KEY = "uw-theme";
+const hashGet = (re: RegExp) => re.exec(location.hash)?.[1];
+
+/** Screenshots and tests add #static: no count-ups, no print-in. */
+export const STATIC = /(^|[#&?])static\b/.test(location.hash);
+export const reducedMotion = () =>
+  STATIC || (typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches);
+
+export function readTheme(): Theme {
+  const forced = hashGet(/theme=(dark|light)/);
+  if (forced === "dark" || forced === "light") return forced;
+  try {
+    const saved = localStorage.getItem(THEME_KEY);
+    if (saved === "dark" || saved === "light") return saved;
+  } catch { /* private mode */ }
+  return typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+}
+
+document.documentElement.dataset.theme = readTheme();
+
+/** The chosen substrate: system preference first, then the stored choice. */
+export function useTheme(): [Theme, () => void] {
+  const [theme, setTheme] = useState<Theme>(readTheme);
+  const flip = () => {
+    const next: Theme = theme === "dark" ? "light" : "dark";
+    setTheme(next);
+    document.documentElement.dataset.theme = next;
+    try { localStorage.setItem(THEME_KEY, next); } catch { /* private mode */ }
+  };
+  return [theme, flip];
+}
+
+export const NAV: [View, string][] = [
+  ["stats", "Stats"],
+  ["dashboard", "Dashboard"],
+  ["wrapped", "Wrapped"],
+  ["data", "Data"],
+];
+
+export function PrintTop({ view, go }: { view: View; go: (v: View) => void }) {
+  const [theme, flip] = useTheme();
+  return (
+    <div className="p-top">
+      <span className="p-mark">Universal Wrapped</span>
+      <nav className="p-nav">
+        {NAV.map(([v, l]) => (
+          <button key={v} className={v === view ? "on" : ""} onClick={() => go(v)} aria-current={v === view ? "page" : undefined}>
+            {l}
+          </button>
+        ))}
+      </nav>
+      <div className="p-topright">
+        <button className="p-toggle" onClick={flip} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>
+          {theme === "dark" ? "Light mode" : "Dark mode"}
+        </button>
+        <TrackerPill />
+      </div>
+    </div>
+  );
+}
+
+/** Giant faint wordmark, cropped by the page edge. */
+export function Wordmark() {
+  return <div className="p-wordmark" aria-hidden="true">Universal Wrapped</div>;
+}
+
+/** Counts from 0 up to `to` with an ease-out curve. Static under #static. */
+export function Count({ to, ms = 900, fmt }: { to: number; ms?: number; fmt?: (v: number) => string }) {
+  const [v, setV] = useState(reducedMotion() ? to : 0);
+  const raf = useRef(0);
+  useEffect(() => {
+    if (reducedMotion() || to === 0) { setV(to); return; }
+    const t0 = performance.now();
+    const tick = (t: number) => {
+      const k = Math.min(1, (t - t0) / ms);
+      setV(to * (1 - Math.pow(1 - k, 3)));
+      if (k < 1) raf.current = requestAnimationFrame(tick);
+    };
+    raf.current = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf.current);
+  }, [to, ms]);
+  return <>{fmt ? fmt(v) : Math.round(v).toLocaleString("en-US")}</>;
+}
+
+/* ---------- formatting shared by every page ---------- */
+export const fmtN = (n: number) => Math.round(n).toLocaleString("en-US");
+export const plural = (n: number, w: string) => `${fmtN(n)} ${w}${Math.round(n) === 1 ? "" : "s"}`;
+
+export function dur(ms: number): { big: string; small: string } {
+  const m = Math.round(ms / 60000), h = Math.floor(m / 60);
+  return h > 0 ? { big: String(h), small: `h ${String(m % 60).padStart(2, "0")}m` } : { big: String(m), small: "m" };
+}
+export const durText = (ms: number) => { const d = dur(ms); return `${d.big}${d.small}`; };
+
+export function hm(secs: number): string {
+  const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60);
+  return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
+}
+
+export function ago(ts: number): string {
+  if (!ts) return "never";
+  const s = Math.max(0, Date.now() / 1000 - ts);
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
+  if (s < 86400) return `${Math.round(s / 3600)} hr ago`;
+  return `${Math.round(s / 86400)} d ago`;
+}
+
+/** A page-level shell: the paper, the grain, the top bar. */
+export function Paper({ view, go, children, src }: { view: View; go: (v: View) => void; children: React.ReactNode; src?: string }) {
+  return (
+    <div className={`p-app${STATIC ? " g-static" : ""}`} data-src={src}>
+      <PrintTop view={view} go={go} />
+      {children}
+    </div>
+  );
+}

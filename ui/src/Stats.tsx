@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Period, RankRow, Source, Stats, Tab } from "./types";
-import TrackerPill from "./Tracker";
-import "./stats.css";
-import "./fonts/fonts.css";
-import "./print.css";
+import { Paper, STATIC, Wordmark } from "./Print";
 
 const PERIODS: [Period, string][] = [
   ["today", "Today"], ["week", "This week"], ["month", "This month"], ["lastmonth", "Last month"],
@@ -39,7 +36,6 @@ function ago(ts: number): string {
   return `${Math.round(s / 86400)} d ago`;
 }
 
-const STATIC = /static/.test(location.hash);
 const reduced = () => STATIC || (typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches);
 
 /** Counts from 0 up to `to` (integer part) with an ease-out curve. */
@@ -61,21 +57,6 @@ function Count({ to }: { to: number }) {
 }
 
 const hashGet = (re: RegExp) => re.exec(location.hash)?.[1];
-
-/* ---------- theme ---------- */
-const THEME_KEY = "uw-theme";
-type Theme = "dark" | "light";
-function readTheme(): Theme {
-  const forced = hashGet(/theme=(dark|light)/);
-  if (forced === "dark" || forced === "light") return forced;
-  try {
-    const saved = localStorage.getItem(THEME_KEY);
-    if (saved === "dark" || saved === "light") return saved;
-  } catch { /* private mode */ }
-  return typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-}
-// Set before React paints, so the first frame is already on the right paper.
-document.documentElement.dataset.theme = readTheme();
 
 /** A ring of dots: the value is how much of the circle is printed solid. */
 function DotRing({ pct, value, sub, label }: { pct: number; value: string; sub?: string; label: string }) {
@@ -104,14 +85,13 @@ function DotRing({ pct, value, sub, label }: { pct: number; value: string; sub?:
   );
 }
 
-export default function StatsView({ onWrapped, onDashboard, onData }: { onWrapped: () => void; onDashboard: () => void; onData: () => void }) {
+export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wrapped" | "data") => void }) {
   const [source, setSource] = useState<Source>(() => (hashGet(/source=(spotify|youtube|github|screen)/) as Source) || "spotify");
   const [period, setPeriod] = useState<Period>(() => (hashGet(/period=(\w+)/) as Period) || "week");
   const [d, setD] = useState<Stats | null>(null);
   const [err, setErr] = useState("");
   const [tabIdx, setTabIdx] = useState(() => Number(hashGet(/tab=(\d)/) ?? 0));
   const [rankBy, setRankBy] = useState<"count" | "weight">("count");
-  const [theme, setTheme] = useState<Theme>(readTheme);
 
   useEffect(() => {
     setErr("");
@@ -119,13 +99,6 @@ export default function StatsView({ onWrapped, onDashboard, onData }: { onWrappe
       .then((x) => { if (x.error) throw new Error(x.error); setD(x as Stats); })
       .catch((e: Error) => setErr(`Could not load: ${e.message}`));
   }, [source, period]);
-
-  const flip = () => {
-    const next: Theme = theme === "dark" ? "light" : "dark";
-    setTheme(next);
-    document.documentElement.dataset.theme = next;
-    try { localStorage.setItem(THEME_KEY, next); } catch { /* private mode */ }
-  };
 
   const tab: Tab | undefined = d ? d.tabs[Math.min(tabIdx, d.tabs.length - 1)] : undefined;
   const both = !!tab && tab.count_label !== null && tab.weight_kind !== null;
@@ -152,23 +125,7 @@ export default function StatsView({ onWrapped, onDashboard, onData }: { onWrappe
   const recentTitle = source === "spotify" ? "Recently played" : source === "youtube" ? "Recently watched" : source === "github" ? "Latest commits" : "Recent apps";
 
   return (
-    <div className={`p-app${STATIC ? " g-static" : ""}`} data-src={source}>
-      <div className="p-top">
-        <span className="p-mark">Universal Wrapped</span>
-        <nav className="p-nav">
-          <button className="on" aria-current="page">Stats</button>
-          <button onClick={onDashboard}>Dashboard</button>
-          <button onClick={onWrapped}>Wrapped</button>
-          <button onClick={onData}>Data</button>
-        </nav>
-        <div className="p-topright">
-          <button className="p-toggle" onClick={flip} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>
-            {theme === "dark" ? "Light mode" : "Dark mode"}
-          </button>
-          <TrackerPill />
-        </div>
-      </div>
-
+    <Paper view="stats" go={go} src={source}>
       <div className="p-mast">
         <div>
           <span className="p-lb">Section 01 / {SRC_NAME[source]}</span>
@@ -436,7 +393,7 @@ export default function StatsView({ onWrapped, onDashboard, onData }: { onWrappe
         </div>
       )}
 
-      <div className="p-wordmark" aria-hidden="true">Universal Wrapped</div>
-    </div>
+      <Wordmark />
+    </Paper>
   );
 }

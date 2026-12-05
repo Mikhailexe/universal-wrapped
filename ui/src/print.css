@@ -155,7 +155,7 @@
 .p-periods button:hover { color: var(--ink-2); }
 .p-sources { margin-top: 20px; display: grid; gap: 8px; }
 .p-src { display: flex; align-items: center; gap: 9px; font-size: 9.5px; letter-spacing: 0.16em; text-align: left; }
-.p-src i { display: block; width: 8px; height: 8px; background: var(--c); flex: 0 0 8px; }
+.p-src i { display: block; width: 10px; height: 10px; background: var(--c); flex: 0 0 10px; }
 .p-src.on { color: var(--ink); }
 .p-src:not(.on) i { opacity: 0.55; }
 .p-src:hover { color: var(--ink-2); }
@@ -329,3 +329,174 @@
 /* the printed page has no chips, no fills and no code blocks */
 .p-app code { background: none; padding: 0; border: 0; color: var(--ink-2); font-size: 11px; }
 .p-app ::selection { background: var(--ink); color: var(--paper); }
+
+/* ------------------------------------------------------------------ *
+ * Shared page furniture for the other three pages.
+ * ------------------------------------------------------------------ */
+
+/* The paper has to be the page, not a sheet laid on the old dark app:
+   html carries data-theme from the first frame, so the substrate never
+   flashes the old background while React boots. */
+html[data-theme] { background: var(--paper); }
+html[data-theme] body { background: var(--paper); background-image: none; }
+
+.p-app { --acc: var(--accent); }
+
+/* running head at the top of a section: folio left, name right */
+.p-run {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+  border-bottom: 1px solid var(--l2);
+  padding-bottom: 6px;
+  margin-bottom: 12px;
+}
+
+/* opening paragraph with a printed drop cap */
+.p-lede {
+  margin: 10px 0 0;
+  font-size: 13.5px;
+  line-height: 1.6;
+  color: var(--ink-2);
+  max-width: 62ch;
+}
+.p-drop::first-letter {
+  font-family: Fraunces, Georgia, serif;
+  font-weight: 500;
+  font-size: 3.1em;
+  line-height: 0.78;
+  float: left;
+  padding: 5px 8px 0 0;
+  color: var(--ink);
+}
+
+/* a pull quote, ruled above and below like a magazine */
+.p-quote { margin: 20px 0 4px; padding: 15px 0 13px; border-top: 1px solid var(--l2); border-bottom: 1px solid var(--l2); }
+.p-quote q {
+  display: block;
+  font-family: Fraunces, Georgia, serif;
+  font-style: italic;
+  font-weight: 400;
+  font-size: clamp(24px, 2.5vw, 32px);
+  line-height: 1.12;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  quotes: "\201C" "\201D";
+}
+.p-quote .p-lb { display: block; margin-top: 9px; }
+
+/* printed form controls: hairlines, square corners, no fills */
+.p-btn {
+  font-family: "Space Mono", ui-monospace, monospace;
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--ink);
+  background: none;
+  border: 1px solid var(--l3);
+  border-radius: 0;
+  padding: 7px 11px 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.p-btn:hover { background: var(--ink); color: var(--paper); }
+.p-btn:disabled { color: var(--faint); border-color: var(--l1); cursor: default; background: none; }
+.p-btn-sm { padding: 5px 8px 4px; font-size: 9px; letter-spacing: 0.14em; }
+.p-btn-acc { border-color: var(--acc); color: var(--acc); }
+.p-btn-acc:hover { background: var(--acc); color: var(--paper); }
+.p-btn-acc:disabled { color: var(--faint); border-color: var(--l1); background: none; }
+
+.p-in, .p-sel {
+  font-family: "Space Grotesk", system-ui, sans-serif;
+  font-size: 13px;
+  color: var(--ink);
+  background: none;
+  border: 0;
+  border-bottom: 1px solid var(--l2);
+  border-radius: 0;
+  padding: 6px 0 5px;
+  width: 100%;
+  outline: none;
+}
+.p-in::placeholder { color: var(--faint); }
+.p-in:focus, .p-sel:focus { border-bottom-color: var(--ink); }
+.p-sel { appearance: none; -webkit-appearance: none; cursor: pointer; }
+.p-sel option { background: var(--paper); color: var(--ink); }
+.p-formrow { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
+
+.p-msg { font-family: "Space Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: 0.06em; line-height: 1.5; margin-top: 9px; color: var(--ink-2); }
+.p-msg.bad { color: var(--acc); }
+
+/* a bordered plate, the printed equivalent of a panel */
+.p-plate { border: 1px solid var(--l2); padding: 13px 14px 14px; }
+.p-plate + .p-plate { margin-top: 0; }
+.p-plate h3 { margin: 0 0 5px; font-family: "Space Grotesk", system-ui, sans-serif; font-size: 15px; font-weight: 500; letter-spacing: -0.01em; }
+.p-plate p { margin: 0 0 8px; font-size: 11.5px; line-height: 1.55; color: var(--faint); }
+.p-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 18px; }
+.p-grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px 18px; }
+
+/* a row of a list that has its own controls (site name, colour, remove) */
+.p-listrow { display: flex; align-items: center; gap: 11px; padding: 9px 0; border-bottom: 1px solid var(--l1); }
+.p-listrow .nm { flex: 1; min-width: 0; }
+.p-listrow .nm .t { font-size: 13.5px; }
+.p-listrow .nm .s { font-family: "Space Mono", ui-monospace, monospace; font-size: 9px; letter-spacing: 0.1em; color: var(--faint); }
+.p-swatch { width: 10px; height: 10px; flex: 0 0 10px; display: block; }
+.p-swatch-input { width: 22px; height: 18px; padding: 0; border: 1px solid var(--l2); background: none; cursor: pointer; appearance: none; -webkit-appearance: none; border-radius: 0; }
+.p-swatch-input::-webkit-color-swatch-wrapper { padding: 0; }
+.p-swatch-input::-webkit-color-swatch { border: 0; border-radius: 0; }
+
+/* the four-cell cover grid and the contents list on Wrapped */
+.p-cover-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border-top: 1px solid var(--l2); border-left: 1px solid var(--l2); margin-top: 22px; }
+.p-cover-grid > div { border-right: 1px solid var(--l2); border-bottom: 1px solid var(--l2); padding: 12px 13px 14px; }
+.p-cover-grid b { display: block; font-family: Fraunces, Georgia, serif; font-weight: 500; font-size: 30px; line-height: 1; letter-spacing: -0.03em; margin-top: 7px; font-variant-numeric: tabular-nums; }
+.p-cover-grid b small { font-family: "Space Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: 0; margin-left: 3px; color: var(--faint); }
+.p-cover-grid em { display: block; font-style: normal; font-family: "Space Mono", ui-monospace, monospace; font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); margin-top: 6px; }
+
+.p-contents { list-style: none; margin: 18px 0 0; padding: 0; max-width: 620px; }
+.p-contents li { display: flex; align-items: baseline; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--l1); font-size: 13px; }
+.p-contents .f { font-family: "Space Mono", ui-monospace, monospace; font-size: 9.5px; color: var(--faint); width: 22px; flex: 0 0 22px; }
+.p-contents .lead { flex: 1; min-width: 18px; border-bottom: 1px dotted var(--l3); transform: translateY(-3px); }
+.p-contents .v { font-variant-numeric: tabular-nums; white-space: nowrap; }
+
+/* the cover title: two lines, the second in italic */
+.p-cover-title {
+  font-family: Fraunces, Georgia, serif;
+  font-weight: 500;
+  font-size: clamp(58px, 9vw, 116px);
+  line-height: 0.86;
+  letter-spacing: -0.035em;
+  margin: 12px 0 0;
+}
+.p-cover-title em { font-style: italic; display: block; color: var(--ink-2); }
+
+/* a wide printed plate for the ledger table */
+.p-ledger { width: 100%; border-collapse: collapse; margin-top: 4px; }
+.p-ledger th {
+  text-align: left;
+  font-family: "Space Mono", ui-monospace, monospace;
+  font-size: 9px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  font-weight: 400;
+  color: var(--faint);
+  padding: 0 0 7px;
+  border-bottom: 1px solid var(--l2);
+}
+.p-ledger td { padding: 9px 0; border-bottom: 1px solid var(--l1); font-size: 13px; vertical-align: baseline; }
+.p-ledger td.n { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.p-ledger td.n + td.n { padding-left: 18px; }
+.p-ledger .none { color: var(--faint); }
+
+/* the missing-data note: ruled, no fill, no icon */
+.p-gap { border-top: 1px solid var(--l2); border-bottom: 1px solid var(--l2); padding: 11px 0; margin-top: 16px; font-size: 12px; line-height: 1.55; color: var(--ink-2); }
+.p-gap b { color: var(--ink); font-weight: 500; }
+
+/* the ledger needs fixed columns: a right-aligned figure must never touch the
+   detail that follows it */
+.p-ledger { table-layout: fixed; }
+.p-ledger th:nth-child(1), .p-ledger td:nth-child(1) { width: 20%; }
+.p-ledger th:nth-child(2), .p-ledger td:nth-child(2) { width: 18%; }
+.p-ledger th:nth-child(4), .p-ledger td:nth-child(4) { width: 16%; }
+.p-ledger td.n { padding-right: 26px; }
+.p-ledger th:nth-child(3), .p-ledger td:nth-child(3) { padding-right: 18px; }
