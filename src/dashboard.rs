@@ -35,6 +35,13 @@ pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value
         },
         "label": r.label,
         "screen": { "seconds": r.tracked_secs, "top_apps": pairs(&r.top_apps) },
+        // Two sources in one number: how much of the time at the screen had music playing.
+        "cross": {
+            "tracked_secs": r.cross.tracked_secs,
+            "music_secs": r.cross.music_secs,
+            "share": r.cross.share(),
+            "plays": r.cross.plays,
+        },
         "github": {
             "synced": r.github_synced,
             "commits": r.commits,

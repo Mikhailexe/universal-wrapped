@@ -42,6 +42,8 @@ pub struct Recap {
     pub sp_top_artists: Vec<(String, i64)>,
     /// (track, artist, plays) in the period
     pub sp_top_tracks: Vec<(String, String, i64)>,
+    /// Screen time against listening: the one number that needs both sources.
+    pub cross: crate::cross::Cross,
 }
 
 /// Monday 00:00 local of the ISO week containing `d`.
@@ -192,6 +194,9 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
         .query_map(params![from_s, to_s, min_ms, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
         .collect::<Result<_, _>>()?;
 
+    // Needs both sources, so it is computed here rather than in either one of them.
+    let cross = crate::cross::music_over_screen(conn, from_ts, to_ts, max_gap)?;
+
     Ok(Recap {
         label,
         from_ts,
@@ -210,6 +215,7 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
         sp_ms,
         sp_top_artists,
         sp_top_tracks,
+        cross,
     })
 }
 

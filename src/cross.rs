@@ -1,0 +1,156 @@
+//! Two sources, one number that neither of them can give alone.
+//!
+//! The screen tracker knows when this PC was in use. The media session knows what was playing. Only
+//! together can they answer "how much of my time at this PC had music on", which is a different
+//! question from "how long did I listen": a song running while the machine sat untouched counts as
+//! listening, not as time in front of the screen, and this refuses to blur the two.
+//!
+//! The comparison is an intersection of two sets of intervals, so a play that runs across a gap in
+//! tracking is only counted where the tracker actually saw the machine in use.
+
+use chrono::DateTime;
+use rusqlite::{params, Connection};
+
+/// Seconds of tracked screen time, and how much of it had music playing.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Cross {
+    pub tracked_secs: i64,
+    pub music_secs: i64,
+    pub plays: i64,
+}
+
+impl Cross {
+    /// Share of tracked time with music on, 0-100. Zero when nothing was tracked.
+    pub fn share(&self) -> f64 {
+        if self.tracked_secs <= 0 {
+            return 0.0;
+        }
+        (self.music_secs as f64 / self.tracked_secs as f64) * 100.0
+    }
+}
+
+/// Intervals where the tracker saw the PC in use. A gap longer than `max_gap` is not time in front
+/// of the screen, so it ends the interval instead of stretching it.
+fn tracked_intervals(conn: &Connection, from_ts: i64, to_ts: i64, max_gap: i64) -> rusqlite::Result<Vec<(i64, i64)>> {
+    let mut stmt = conn.prepare("SELECT ts FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts")?;
+    let mut rows = stmt.query(params![from_ts, to_ts])?;
+    let mut out: Vec<(i64, i64)> = Vec::new();
+    let mut prev: Option<i64> = None;
+    while let Some(r) = rows.next()? {
+        let ts: i64 = r.get(0)?;
+        if let Some(p) = prev {
+            let end = (p + max_gap).min(ts);
+            if end > p {
+                out.push((p, end));
+            }
+        }
+        prev = Some(ts);
+    }
+    if let Some(p) = prev {
+        out.push((p, (p + max_gap).min(to_ts)));
+    }
+    Ok(out)
+}
+
+/// Intervals where something was playing, from the plays' end times and durations.
+fn play_intervals(conn: &Connection, from_ts: i64, to_ts: i64) -> rusqlite::Result<Vec<(i64, i64)>> {
+    let mut stmt = conn.prepare(
+        "SELECT ended_at, ms_played FROM spotify_plays WHERE ms_played > 0 ORDER BY ended_at",
+    )?;
+    let mut rows = stmt.query([])?;
+    let mut out = Vec::new();
+    while let Some(r) = rows.next()? {
+        let ended: String = r.get(0)?;
+        let ms: i64 = r.get(1)?;
+        let Ok(dt) = DateTime::parse_from_rfc3339(&ended) else { continue };
+        let end = dt.timestamp();
+        let start = end - (ms / 1000).max(1);
+        if end <= from_ts || start >= to_ts {
+            continue;
+        }
+        out.push((start.max(from_ts), end.min(to_ts)));
+    }
+    out.sort_by_key(|i| i.0);
+    Ok(out)
+}
+
+/// Total length of the overlap between two sorted interval lists.
+fn overlap_secs(a: &[(i64, i64)], b: &[(i64, i64)]) -> i64 {
+    let (mut i, mut j, mut total) = (0usize, 0usize, 0i64);
+    while i < a.len() && j < b.len() {
+        let start = a[i].0.max(b[j].0);
+        let end = a[i].1.min(b[j].1);
+        if end > start {
+            total += end - start;
+        }
+        if a[i].1 < b[j].1 {
+            i += 1;
+        } else {
+            j += 1;
+        }
+    }
+    total
+}
+
+pub fn music_over_screen(conn: &Connection, from_ts: i64, to_ts: i64, max_gap: i64) -> rusqlite::Result<Cross> {
+    let tracked = tracked_intervals(conn, from_ts, to_ts, max_gap)?;
+    let plays = play_intervals(conn, from_ts, to_ts)?;
+    let tracked_secs: i64 = tracked.iter().map(|(a, b)| b - a).sum();
+    let music_secs = overlap_secs(&tracked, &plays);
+    let plays_in_range: i64 = conn.query_row(
+        "SELECT COUNT(*) FROM spotify_plays WHERE ms_played > 0",
+        [],
+        |r| r.get(0),
+    )?;
+    Ok(Cross { tracked_secs, music_secs, plays: plays_in_range })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    fn mem() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        db::init(&c).unwrap();
+        c
+    }
+
+    fn play(c: &Connection, ended: &str, ms: i64) {
+        c.execute(
+            "INSERT INTO spotify_plays (ended_at, artist, track, album, ms_played, week) VALUES (?1,'a','t','b',?2,'2026-W01')",
+            params![ended, ms],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn counts_only_music_while_the_pc_was_in_use() {
+        let c = mem();
+        // Tracked 0-10, 10-20, then a gap, then 20-50 (the last sample carries the cap).
+        for ts in [0i64, 10, 20] {
+            db::insert_sample(&c, ts, "Code.exe", "").unwrap();
+        }
+        // A 30 s song ending at 25 s covers 0-25: 25 s of it is inside tracked time.
+        play(&c, "1970-01-01T00:00:25+00:00", 30_000);
+        // A 10 s song ending at 40 s sits entirely inside the 20-50 stretch.
+        play(&c, "1970-01-01T00:00:40+00:00", 10_000);
+        // A song that ended long before the period is ignored.
+        play(&c, "1969-12-31T23:00:00+00:00", 60_000);
+        let x = music_over_screen(&c, 0, 100, 30).unwrap();
+        assert_eq!(x.tracked_secs, 50); // 10 + 10 + 30
+        assert_eq!(x.music_secs, 35); // 25 + 10
+        assert_eq!(x.plays, 3);
+        assert!((x.share() - 70.0).abs() < 0.001);
+    }
+
+    #[test]
+    fn no_tracking_means_no_share_not_a_guess() {
+        let c = mem();
+        play(&c, "1970-01-01T00:00:25+00:00", 30_000);
+        let x = music_over_screen(&c, 0, 100, 30).unwrap();
+        assert_eq!(x.tracked_secs, 0);
+        assert_eq!(x.music_secs, 0);
+        assert_eq!(x.share(), 0.0);
+    }
+}

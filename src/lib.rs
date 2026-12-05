@@ -2,6 +2,7 @@ pub mod activitywatch;
 pub mod appnames;
 pub mod autostart;
 pub mod autosync;
+pub mod cross;
 pub mod dashboard;
 pub mod db;
 pub mod export;

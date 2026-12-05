@@ -127,6 +127,20 @@ export default function Dashboard({
                 <span>of music</span>
                 <em>{d.spotify.top_artists[0] ? `most of it ${d.spotify.top_artists[0].name}` : "nothing in this period"}</em>
               </div>
+              <div className="p-kvrow" style={{ marginTop: 4 }}>
+                <div className="p-kv">
+                  <span className="k">With music on</span>
+                  <i className="lead" />
+                  <span className="v p-num" style={{ fontSize: 14 }}>
+                    {d.cross && d.cross.tracked_secs > 0 ? `${Math.round(d.cross.share)}%` : "-"}
+                  </span>
+                </div>
+                <div className="note">
+                  {d.cross && d.cross.tracked_secs > 0
+                    ? `${hm(d.cross.music_secs)} of the ${hm(d.cross.tracked_secs)} at the screen. Only two sources together can say this.`
+                    : "needs screen samples and plays in the same period"}
+                </div>
+              </div>
               {d.spotify.top_artists.length > 0 ? (
                 <Rows items={d.spotify.top_artists} fmt={(v) => hm(v / 1000)} limit={5} />
               ) : (

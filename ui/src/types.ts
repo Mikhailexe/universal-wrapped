@@ -7,6 +7,8 @@ export interface Recap {
   github: { synced: boolean; commits: number; events: number; pushes: number; top_repos: Item[]; languages: Item[] };
   spotify: { ms: number; plays: number; top_artists: Item[]; top_tracks: { name: string; artist: string; value: number }[] };
   youtube: { videos: number; top_channels: Item[] };
+  // Screen time against listening: the one number that needs both sources.
+  cross: { tracked_secs: number; music_secs: number; share: number; plays: number };
 }
 export type Scope = "week" | "lastweek" | "month" | "year";
 
