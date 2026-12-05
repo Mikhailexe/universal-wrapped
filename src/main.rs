@@ -116,6 +116,9 @@ enum GithubCmd {
         /// How far back the commit scan looks, in days
         #[arg(long, default_value_t = 365)]
         days: u32,
+        /// Only the cheap refresh the app runs in the background (newest events, repo list, recent commits)
+        #[arg(long)]
+        light: bool,
     },
     /// Summarize the imported GitHub activity
     Summary {
@@ -378,11 +381,28 @@ fn main() {
                 std::process::exit(1);
             }
         },
-        Cmd::Github(GithubCmd::Sync { user, lang_limit, commit_repos, days }) => {
+        Cmd::Github(GithubCmd::Sync { user, lang_limit, commit_repos, days, light }) => {
             let client = github::Client::from_env();
             if !client.has_token() {
                 println!("No GITHUB_TOKEN set: importing public data only (60 requests/hour limit).");
             }
+            if light {
+                // The refresh the background loop runs, forced from the command line.
+                let Some(u) = user.as_deref() else {
+                    eprintln!("--light needs --user (there is no token to read the owner from).");
+                    std::process::exit(2);
+                };
+                match github::sync_light(&conn, &client, u, 8, 30) {
+                    Ok(s) => println!(
+                        "Light refresh for @{}: {} new events, {} new commits, {} repos listed.",
+                        u, s.events_stored, s.commits_stored, s.repos
+                    ),
+                    Err(e) => {
+                        eprintln!("refresh failed: {}", e);
+                        std::process::exit(1);
+                    }
+                }
+            } else {
             match github::sync(&conn, &client, user.as_deref(), lang_limit, commit_repos, days) {
                 Ok(s) => {
                     println!("Synced GitHub activity for @{} ({}).", s.username, if s.own_account {
@@ -412,6 +432,7 @@ fn main() {
                     eprintln!("sync failed: {}", e);
                     std::process::exit(1);
                 }
+            }
             }
         }
         Cmd::Github(GithubCmd::Summary { weeks, limit }) => {
