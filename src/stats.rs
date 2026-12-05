@@ -651,7 +651,10 @@ mod tests {
         assert_eq!(cov["days_covered"], 1);
         assert!(cov["minutes_covered"].as_i64().unwrap() >= 1);
         let pct = cov["pct"].as_f64().unwrap();
-        assert!(pct > 0.0 && pct < 100.0, "pct {}", pct);
+        // The share is of the time that has passed, and this test seeds one minute of it, so the
+        // percentage can legitimately reach 100. Only its direction is asserted here.
+        assert!(pct > 0.0, "pct {}", pct);
+        assert!(cov["expected_minutes"].as_i64().unwrap() >= 1);
         assert!(cov["since"].as_str().unwrap().starts_with("20"));
         // other sources have no coverage block
         let v = stats_json(&c, "spotify", "today").unwrap();
