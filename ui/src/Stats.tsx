@@ -129,12 +129,32 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
   const setTabIdx = (i: number) => { setTabIdxOnly(i); setSetting("ui.stats.tab", String(i)); };
   const setRankBy = (r: "count" | "weight") => { setRankByOnly(r); setSetting("ui.stats.rank", r); };
 
+  /* The page used to read once on open and then hold a stale number: a video the tracker captured a
+     minute ago still read as zero, which turns a working capture into a bug report. It now reads
+     again when the window comes back to the front or the tab becomes visible, and on a slow poll
+     while it is on screen, so a page left open on a second monitor still fills in. The query is a
+     local SQLite read, so the poll costs nothing worth counting. */
+  const [tick, setTick] = useState(0);
+  useEffect(() => {
+    if (STATIC) return;
+    const bump = () => setTick((n) => n + 1);
+    const onVis = () => { if (!document.hidden) bump(); };
+    const id = window.setInterval(() => { if (!document.hidden) bump(); }, 15_000);
+    window.addEventListener("focus", bump);
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(id);
+      window.removeEventListener("focus", bump);
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, []);
+
   useEffect(() => {
     setErr("");
     fetch(`/api/stats?source=${source}&period=${period}`).then((r) => r.json())
       .then((x) => { if (x.error) throw new Error(x.error); setD(x as Stats); })
       .catch((e: Error) => setErr(tf("stat.loadFailed", { e: e.message })));
-  }, [source, period]);
+  }, [source, period, tick]);
 
   const tab: Tab | undefined = d ? d.tabs[Math.min(tabIdx, d.tabs.length - 1)] : undefined;
   const both = !!tab && tab.count_label !== null && tab.weight_kind !== null;
