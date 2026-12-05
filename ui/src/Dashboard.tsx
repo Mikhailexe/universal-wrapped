@@ -266,24 +266,21 @@ export default function Dashboard({
             <span className="p-lb p-lb-2">{label}</span>
           </div>
           <p className="p-lede p-drop" style={{ maxWidth: "none" }}>
-            Four sources feed this sheet, and each one knows something the others do not. Screen time comes from the tracker on this PC;
-            listening from a Spotify export plus the songs the tracker caught; watching from a YouTube takeout plus live videos; commits
-            from the GitHub API. A source with nothing in the period prints a dash or says so in words. That is a gap in the record, not a
-            zero, and none of these numbers is filled in to look complete.
+            Four sources, four different gaps. Where a source has nothing, the sheet says so rather than printing a zero.
           </p>
         </section>
       )}
 
       {d && (
         <div className="p-foot">
-          <p><span className="p-lb">Screen time</span>Tracker samples of the active window. Gaps over 30 seconds are not counted; time the tracker was off is missing, not zero.</p>
-          <p><span className="p-lb">Listening</span>Spotify export and tracked plays. Plays under 30 seconds count as skips and are left out.</p>
-          <p><span className="p-lb">Watching</span>YouTube history and live captures. Videos, not minutes: no source reports watch time.</p>
-          <p><span className="p-lb">Committing</span>GitHub API, the repos you pushed to recently. Languages cover all synced repos, not this period.</p>
-          <p><span className="p-lb">Websites</span>Reported by the browser extension: the site in front, its address and title. Page contents are never read.</p>
+          <p><span className="p-lb">Screen time</span>Tracker samples of the window in front. Idle gaps are not counted.</p>
+          <p><span className="p-lb">Listening</span>Spotify export and tracked plays. Under 30 seconds is a skip.</p>
+          <p><span className="p-lb">Watching</span>YouTube history and live captures. Videos, not minutes.</p>
+          <p><span className="p-lb">Committing</span>GitHub API. Languages cover all synced repos.</p>
+          <p><span className="p-lb">Websites</span>The site in front, from the browser extension. Page contents are never read.</p>
           <p><span className="p-lb">Rows in database</span>{fmtN(d.db.samples)} samples · {fmtN(d.db.github_commits)} commits · {fmtN(d.db.spotify_plays)} plays · {fmtN(d.db.youtube_watches)} videos</p>
           <p><span className="p-lb">State</span>{d.db.samples === 0 ? "no tracker samples yet" : `last sample ${ago(d.db.last_sample_ts)}`}{d.github.synced ? "" : " · GitHub not synced"}</p>
-          <p><span className="p-lb">Not available from these sources</span>Watch time on YouTube, app time before tracking started, and anything done on a device other than this PC.</p>
+          <p><span className="p-lb">Not available from these sources</span>YouTube watch time, app time before tracking, other devices.</p>
         </div>
       )}
 

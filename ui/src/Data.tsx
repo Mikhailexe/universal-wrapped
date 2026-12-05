@@ -90,9 +90,7 @@ function ActivityWatch({ onDone }: { onDone: () => void }) {
     <div className="p-plate" style={{ marginTop: 14 }}>
       <h3>ActivityWatch</h3>
       <p>
-        A free app that runs on this PC and keeps its own history of the window in front, including the time before Universal
-        Wrapped was installed. Importing it fills that gap. Where both recorded the same minute this app's own tracker wins, and
-        the stretches you were away from the keyboard are left out.
+        Its own history of the window in front, including the time before this app was installed. Where both recorded a minute, the tracker here wins.
       </p>
       <div className="p-kvrow">
         <div className="p-kv">
@@ -156,9 +154,7 @@ function AppNames() {
         <span className="p-lb p-lb-2">{d ? `${d.distinct} apps in 30 days` : ""}</span>
       </div>
       <p className="p-lede" style={{ marginTop: 0 }}>
-        The tracker records the process behind the window in front. A Store app reports a package identity instead of a name, and a
-        window that belongs to a Windows host process is resolved to the app inside it. Type over any name here and it is used
-        everywhere, in this list and on every page.
+        The process behind the window in front. Type over a name and it is used everywhere.
       </p>
       {d && apps.length === 0 && (
         <div className="p-gap">
@@ -263,12 +259,10 @@ function Sites() {
         <span className="p-lb p-lb-2">{sites.length} tracked{d ? ` · ${d.extension_reports} reports` : ""}</span>
       </div>
       <p className="p-lede" style={{ marginTop: 0 }}>
-        The browser extension reports the site you have in front, so it can be counted like an app. It sends the address and the title to
-        this app only; page contents are never read.
+        The site in front, reported by the extension. Address and title only; page contents are never read.
       </p>
       <div className="p-gap">
-        <b>{d && d.extension_reports > 0 ? "The extension is reporting." : "Nothing reported yet."}</b> The extension comes with this
-        app, so the download always matches the version you have and needs no network.
+        <b>{d && d.extension_reports > 0 ? "The extension is reporting." : "Nothing reported yet."}</b> The extension comes with the app, so the download always matches this version.
         <div className="p-formrow" style={{ marginTop: 10 }}>
           <a className="p-btn p-btn-sm" href="/extension.zip" download>
             Download the extension (zip)
@@ -390,8 +384,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
         </div>
         <div>
           <p style={{ margin: 0, fontSize: 12, lineHeight: 1.6, color: "var(--faint)" }}>
-            Imports are read once and written into one SQLite file on this PC. Nothing is uploaded, and there is no account to sign in to.
-            The tracker is the only source of live data, so its state sits in the top bar on every page.
+            Read once into one SQLite file on this PC. Nothing is uploaded, and there is no account.
           </p>
         </div>
       </div>
@@ -420,8 +413,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
         <div className="p-grid2">
           <div>
             <p className="p-lede" style={{ marginTop: 0 }}>
-              A username is enough for public activity. A token adds private repos and moves the refresh from every 15 minutes to every 5.
-              It is encrypted for your Windows account and kept on this PC; the app sends it to GitHub and nowhere else.
+              A username covers public activity. A token adds private repos and a faster refresh, encrypted for your Windows account.
             </p>
             <div style={{ marginTop: 14 }}>
               <input className="p-in" placeholder="GitHub username" value={user} onChange={(e) => setUser(e.target.value)} />
@@ -512,7 +504,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
         <div className="p-grid2">
           <div>
             <p className="p-lede" style={{ marginTop: 0 }}>
-              Everything this app collected is in the file above. Export saves all of it as one JSON file you can keep, open and read.
+              One JSON file with everything collected.
             </p>
             <div className="p-formrow">
               <a className="p-btn" href="/api/export">Export my data (JSON)</a>
@@ -520,7 +512,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
           </div>
           <div className="p-plate" style={{ borderColor: "var(--acc)" }}>
             <h3>Delete</h3>
-            <p>Type DELETE to unlock the button. This removes rows from the file above; the export is the only copy you can keep.</p>
+            <p>Type DELETE to unlock. The export is the only copy you keep.</p>
             <select className="p-sel" value={scope} onChange={(e) => setScope(e.target.value)}>
               <option value="all">All collected data</option>
               <option value="screen">Screen time samples</option>
@@ -544,7 +536,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
         <p><span className="p-lb">Where it lives</span>One SQLite file on this PC. The desktop app uses wrapped.db next to the exe when there is one, otherwise the file under AppData.</p>
         <p><span className="p-lb">What is sent</span>GitHub requests go to GitHub and nowhere else. The extension posts the site in front to this app only. Nothing else leaves the machine.</p>
         <p><span className="p-lb">Imports</span>Read once, written into the database. The raw copies stay in the imports folder until you delete them here.</p>
-        <p><span className="p-lb">Not available</span>Watch time on YouTube, app time before the tracker started unless it came from ActivityWatch, and anything done on another device.</p>
+        <p><span className="p-lb">Not available</span>YouTube watch time, app time before tracking, other devices.</p>
       </div>
 
       <Wordmark />

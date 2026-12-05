@@ -116,8 +116,8 @@ export default function Wrapped({
       </div>
       <p className="p-lede p-drop">
         {d.screen.seconds > 0
-          ? `You spent ${hm(d.screen.seconds)} in front of this screen during ${short}${d.screen.top_apps[0] ? `, and ${d.screen.top_apps[0].name} took the largest share of it at ${hm(d.screen.top_apps[0].value)}` : ""}. The tracker samples the active window; a gap longer than thirty seconds is not counted, so this is a floor on the time, never a ceiling.`
-          : `The tracker recorded nothing in ${short}. That is a gap in the record, not a quiet period: no samples came in, so there is nothing to print here.`}
+          ? `You spent ${hm(d.screen.seconds)} in front of this screen during ${short}${d.screen.top_apps[0] ? `, and ${d.screen.top_apps[0].name} took the largest share of it at ${hm(d.screen.top_apps[0].value)}` : ""}`
+          : `The tracker recorded nothing in ${short}.`}
       </p>
       {d.screen.top_apps.length > 0 && (
         <div style={{ marginTop: 16 }}>
@@ -264,8 +264,7 @@ export default function Wrapped({
           <h1 className="p-cover-title">{word},<em>wrapped.</em></h1>
           <p className="p-ital" style={{ marginTop: 14 }}>{label}</p>
           <p className="p-lede" style={{ marginTop: 10, maxWidth: "46ch" }}>
-            Four sources, printed on one sheet. Every figure was measured on this PC or imported from your own export, and where the
-            record is empty this report says so instead of printing a zero.
+            Every figure was measured on this PC or imported from your own export.
           </p>
         </div>
         <div>
@@ -277,8 +276,7 @@ export default function Wrapped({
           </div>
           {scope === "month" && <MonthStepper month={month} setMonth={setMonth} />}
           <p style={{ margin: "18px 0 0", fontSize: 11.5, lineHeight: 1.55, color: "var(--faint)" }}>
-            The cover prints the four totals; the sections print what is behind them; the ledger prints what each source can and cannot
-            answer. Nothing is estimated and nothing is scaled up to look fuller than it is.
+            Nothing is estimated, and nothing is scaled up.
           </p>
         </div>
       </div>
@@ -369,19 +367,18 @@ export default function Wrapped({
 
         {missing.length > 0 && (
           <div className="p-gap">
-            <b>Missing from this report, {missing.length} of 4 sources.</b> {missing.join("; ")}. A missing source prints no number at
-            all rather than a zero, because nothing was recorded and zero would be a claim.
+            <b>Missing from this report, {missing.length} of 4 sources.</b> {missing.join("; ")}. No number is printed where nothing was recorded.
           </div>
         )}
       </section>
 
       <div className="p-foot">
-        <p><span className="p-lb">Screen time</span>Tracker samples of the active window. Gaps over 30 seconds are not counted; the desktop app stops recording after 5 minutes without input.</p>
-        <p><span className="p-lb">Listening</span>Spotify export plus songs the tracker caught on this PC. Plays under 30 seconds count as skips and are left out.</p>
-        <p><span className="p-lb">Watching</span>YouTube history and live captures. Videos counted; no watch time, because neither source reports it.</p>
-        <p><span className="p-lb">Committing</span>GitHub API, the repos you pushed to recently. Languages cover all synced repos, not this period.</p>
+        <p><span className="p-lb">Screen time</span>Tracker samples of the window in front. Idle gaps are not counted.</p>
+        <p><span className="p-lb">Listening</span>Spotify export and tracked plays. Under 30 seconds is a skip.</p>
+        <p><span className="p-lb">Watching</span>YouTube history and live captures. Videos, not minutes.</p>
+        <p><span className="p-lb">Committing</span>GitHub API. Languages cover all synced repos.</p>
         <p><span className="p-lb">Rows in database</span>{fmtN(d.db.samples)} samples · {fmtN(d.db.github_commits)} commits · {fmtN(d.db.spotify_plays)} plays · {fmtN(d.db.youtube_watches)} videos</p>
-        <p><span className="p-lb">Not available from these sources</span>Watch time on YouTube, app time before tracking started, and anything done on a device other than this PC.</p>
+        <p><span className="p-lb">Not available from these sources</span>YouTube watch time, app time before tracking, other devices.</p>
       </div>
 
       <Wordmark />
