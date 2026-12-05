@@ -16,7 +16,15 @@ pub struct ImportStats {
     pub files: usize,
     pub rows_seen: usize,
     pub inserted: usize,
+    /// Rows that were understood and are already in the database.
+    pub present: usize,
     pub skipped_bad: usize,
+    /// What the file looked like: "json array", "json lines", "html".
+    pub format: String,
+    /// One rejected row, so a failure names its own shape instead of only counting itself.
+    pub bad_example: Option<String>,
+    /// The file or folder the user picked, as they picked it.
+    pub source: String,
     /// Entries left out on purpose: ads and YouTube Music plays.
     pub filtered: usize,
     /// HTML dates whose time zone name was not recognised and were read as this PC's local time.
@@ -63,22 +71,42 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
         files: 0,
         rows_seen: 0,
         inserted: 0,
+        present: 0,
         skipped_bad: 0,
+        format: String::new(),
+        bad_example: None,
+        source: String::new(),
         filtered: 0,
         assumed_local: 0,
         first: None,
         last: None,
     };
+    stats.source = p
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_else(|| path.to_string());
     // One transaction per import: fast, and a crash leaves nothing half-written.
     let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
     for f in &files {
         let text = std::fs::read_to_string(f)
             .map_err(|e| format!("cannot read {}: {}", f.display(), e))?;
-        let watches = if f.extension().map(|e| e == "json").unwrap_or(false) {
-            parse_json(&text)
+        // The format is read from the bytes, not from the file name: Takeout hands the same
+        // history out as JSON, as JSON lines and as HTML, and a name-based guess drops the lot.
+        let (watches, kind, example) = if looks_like_json(&text) {
+            let (w, kind, ex) = parse_json(&text);
+            (w, kind, ex)
         } else {
-            parse_html(&text)
+            let (w, ex) = parse_html(&text);
+            (w, "html", ex)
         };
+        if stats.format.is_empty() {
+            stats.format = kind.to_string();
+        } else if !stats.format.split(", ").any(|k| k == kind) {
+            stats.format = format!("{}, {}", stats.format, kind);
+        }
+        if stats.bad_example.is_none() {
+            stats.bad_example = example;
+        }
         stats.files += 1;
         for w in watches {
             stats.rows_seen += 1;
@@ -99,6 +127,9 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
                         )
                         .map_err(|e| e.to_string())?;
                     stats.inserted += changed;
+                    if changed == 0 {
+                        stats.present += 1;
+                    }
                     if stats.first.is_none() || Some(&w.watched_at) < stats.first.as_ref() {
                         stats.first = Some(w.watched_at.clone());
                     }
@@ -109,6 +140,13 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
                 Entry::Bad => stats.skipped_bad += 1,
             }
         }
+    }
+    if stats.rows_seen == 0 {
+        let _ = tx.rollback();
+        return Err(format!(
+            "Nothing in {} could be read as a YouTube history. It looked like {} to me. A Takeout watch history is either watch-history.json or watch-history.html inside \"YouTube and YouTube Music/history\".",
+            stats.source, if stats.format.is_empty() { "something else".to_string() } else { stats.format.clone() }
+        ));
     }
     tx.commit().map_err(|e| e.to_string())?;
     Ok(stats)
@@ -190,16 +228,83 @@ fn collect_history_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
 
 /// Takeout JSON: [{"title":"Watched X","titleUrl":"...watch?v=ID",
 /// "subtitles":[{"name":"Channel"}],"time":"2026-12-04T15:04:15.000Z", ...}, ...]
-fn parse_json(text: &str) -> Vec<Entry> {
-    let v: Value = match serde_json::from_str(text) {
-        Ok(v) => v,
-        Err(_) => return Vec::new(),
+fn looks_like_json(text: &str) -> bool {
+    let t = text.trim_start_matches('\u{feff}').trim_start();
+    t.starts_with('[') || t.starts_with('{')
+}
+
+/// Reads the shapes Google ships: one JSON array, one object per line, or a single object holding
+/// the entries under "items". Returns the entries, the shape it found, and one rejected row, so a
+/// file that is understood by nothing says what it looked like instead of only how many rows failed.
+fn parse_json(text: &str) -> (Vec<Entry>, &'static str, Option<String>) {
+    let mut out: Vec<Entry> = Vec::new();
+    let mut example: Option<String> = None;
+
+    fn take(items: &[Value], out: &mut Vec<Entry>, example: &mut Option<String>) {
+        for it in items {
+            let e = parse_json_item(it);
+            if matches!(e, Entry::Bad) && example.is_none() {
+                *example = Some(describe_item(it));
+            }
+            out.push(e);
+        }
+    }
+
+    // Some exports carry a byte-order mark; serde refuses it, so strip it before anything else.
+    let text = text.trim_start_matches('\u{feff}');
+    let trimmed = text.trim_start();
+    if trimmed.starts_with('[') {
+        if let Ok(Value::Array(arr)) = serde_json::from_str::<Value>(text) {
+            take(&arr, &mut out, &mut example);
+            return (out, "json array", example);
+        }
+    } else if trimmed.starts_with('{') {
+        let mut lines = 0;
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() {
+                continue;
+            }
+            if let Ok(v) = serde_json::from_str::<Value>(line) {
+                lines += 1;
+                match v.get("items").and_then(Value::as_array) {
+                    Some(arr) => take(arr, &mut out, &mut example),
+                    None => {
+                        let e = parse_json_item(&v);
+                        if matches!(e, Entry::Bad) && example.is_none() {
+                            example = Some(describe_item(&v));
+                        }
+                        out.push(e);
+                    }
+                }
+            }
+        }
+        if lines > 0 {
+            let kind = if lines == 1 && out.len() > 1 { "json object" } else { "json lines" };
+            return (out, kind, example);
+        }
+    }
+    (out, "unreadable json", example)
+}
+
+/// The shape of one rejected row: its keys, and the two fields that decide everything.
+fn describe_item(v: &Value) -> String {
+    let Some(o) = v.as_object() else {
+        return format!("not an object: {}", trunc(&v.to_string(), 60));
     };
-    let arr = match v.as_array() {
-        Some(a) => a,
-        None => return Vec::new(),
-    };
-    arr.iter().map(parse_json_item).collect()
+    let mut keys: Vec<&str> = o.keys().map(String::as_str).collect();
+    keys.sort_unstable();
+    let get = |k: &str| v.get(k).map(|x| trunc(&x.to_string(), 40)).unwrap_or_else(|| "-".into());
+    format!("keys [{}] title {} time {}", keys.join(","), get("title"), get("time"))
+}
+
+fn trunc(s: &str, n: usize) -> String {
+    let s = s.replace('\n', " ");
+    if s.chars().count() <= n {
+        s
+    } else {
+        format!("{}…", s.chars().take(n).collect::<String>())
+    }
 }
 
 /// Takeout writes the title as "Watched <title>" in the account's language, so the prefix is
@@ -216,7 +321,7 @@ fn strip_watch_prefix(t: &str) -> String {
 }
 
 fn parse_json_item(item: &Value) -> Entry {
-    let Some(url) = item.get("titleUrl").and_then(Value::as_str) else { return Entry::Bad };
+    let url = item.get("titleUrl").and_then(Value::as_str).unwrap_or("");
     if url.contains("music.youtube.com")
         || item.get("header").and_then(Value::as_str) == Some("YouTube Music")
     {
@@ -230,11 +335,24 @@ fn parse_json_item(item: &Value) -> Entry {
     {
         return Entry::Filtered;
     }
-    let Some(video_id) = video_id_from_url(url) else { return Entry::Bad };
-    let title = strip_watch_prefix(item.get("title").and_then(Value::as_str).unwrap_or(""));
-    if title.is_empty() || title.starts_with("http") {
-        return Entry::Bad;
-    }
+    let raw_title = strip_watch_prefix(item.get("title").and_then(Value::as_str).unwrap_or(""));
+    // Only a missing or unreadable time makes a row unreadable. Everything else Google ships is
+    // still a watch: a removed video has no link, and a video Google has lost the title of carries
+    // the URL as its title. Both are kept, under a stable id, instead of being counted as failures.
+    let Some(time) = item.get("time").and_then(Value::as_str) else { return Entry::Bad };
+    let Some(t) = DateTime::parse_from_rfc3339(time).ok() else { return Entry::Bad };
+    let from_url = video_id_from_url(url);
+    let video_id = from_url
+        .clone()
+        .unwrap_or_else(|| synthetic_id(&format!("{}{}", raw_title, url), time));
+    let title = if raw_title.is_empty() || raw_title.starts_with("http") {
+        match &from_url {
+            Some(id) => format!("youtube.com/watch?v={}", id),
+            None => String::new(),
+        }
+    } else {
+        raw_title
+    };
     let channel = item
         .get("subtitles")
         .and_then(Value::as_array)
@@ -243,15 +361,14 @@ fn parse_json_item(item: &Value) -> Entry {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let Some(time) = item.get("time").and_then(Value::as_str) else { return Entry::Bad };
-    let Some(t) = DateTime::parse_from_rfc3339(time).ok() else { return Entry::Bad };
     Entry::Ok(Watch { video_id, watched_at: t.format("%Y-%m-%dT%H:%M:%SZ").to_string(), title, channel, tz_assumed: false })
 }
 
 /// Takeout HTML: repeated blocks of a video link, a channel link, then a
 /// timestamp line, all inside one div.
-fn parse_html(text: &str) -> Vec<Entry> {
+fn parse_html(text: &str) -> (Vec<Entry>, Option<String>) {
     let mut out = Vec::new();
+    let mut example: Option<String> = None;
     let mut rest = text;
     while let Some(pos) = rest.find("watch?v=") {
         // Walk back to the start of this <a ...> tag.
@@ -263,10 +380,14 @@ fn parse_html(text: &str) -> Vec<Entry> {
         // End of this history cell.
         let cell_end = rest[pos..].find("</div>").map(|e| pos + e).unwrap_or(rest.len());
         let cell = &rest[block_start..cell_end];
-        out.push(parse_html_cell(cell));
+        let e = parse_html_cell(cell);
+        if matches!(e, Entry::Bad) && example.is_none() {
+            example = Some(trunc(strip_tags(cell).trim(), 90));
+        }
+        out.push(e);
         rest = &rest[cell_end..];
     }
-    out
+    (out, example)
 }
 
 fn parse_html_cell(cell: &str) -> Entry {
@@ -325,6 +446,17 @@ fn extract_links(s: &str) -> Vec<(String, String)> {
     links
 }
 
+/// A stable id for a row whose link is missing or in a shape we do not know: same title and time
+/// always produce the same id, so re-importing the same file does not duplicate anything.
+fn synthetic_id(title: &str, time: &str) -> String {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for b in title.bytes().chain(time.bytes()) {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    format!("h{:016x}", h)
+}
+
 fn video_id_from_url(url: &str) -> Option<String> {
     let pos = url.find("watch?v=")?;
     let id: String = url[pos + 8..]
@@ -368,11 +500,107 @@ fn tz_offset_secs(tz: &str) -> Option<i64> {
 
 /// "Dec 4, 2026, 3:04:15 PM EET" -> (RFC3339 UTC, assumed_local). The zone name is used when it
 /// is recognised; otherwise the clock is read as this PC's local time and the flag is set.
+/// Takeout writes dates in the account's language. An Arabic account gets "٤ ديسمبر ٢٠٢٦، ٣:٠٤:١٥ م",
+/// which the English format below cannot read at all, so the whole history used to come back as
+/// unreadable rows. Digits and month names are normalised before anything else looks at the string.
+fn normalize_digits(s: &str) -> String {
+    s.chars()
+        .map(|c| match c {
+            '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
+            '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (c as u32 - 0x06F0) as u8),
+            _ => c,
+        })
+        .collect()
+}
+
+const AR_MONTHS: &[(&str, u32)] = &[
+    ("يناير", 1), ("فبراير", 2), ("مارس", 3), ("أبريل", 4), ("ابريل", 4), ("مايو", 5),
+    ("يونيو", 6), ("يوليو", 7), ("أغسطس", 8), ("اغسطس", 8), ("سبتمبر", 9),
+    ("أكتوبر", 10), ("اكتوبر", 10), ("نوفمبر", 11), ("ديسمبر", 12),
+];
+
+fn month_from(token: &str) -> Option<u32> {
+    if let Some((_, m)) = AR_MONTHS.iter().find(|(n, _)| *n == token) {
+        return Some(*m);
+    }
+    let lower = token.to_lowercase();
+    const EN: &[(&str, u32)] = &[
+        ("jan", 1), ("feb", 2), ("mar", 3), ("apr", 4), ("may", 5), ("jun", 6),
+        ("jul", 7), ("aug", 8), ("sep", 9), ("oct", 10), ("nov", 11), ("dec", 12),
+    ];
+    EN.iter().find(|(n, _)| lower.starts_with(n)).map(|(_, m)| *m)
+}
+
+/// Reads "Dec 4, 2026, 3:04:15 PM EET", "4 ديسمبر 2026، 3:04:15 م" and "4/12/2026, 15:04:15" by
+/// picking the parts out of the line instead of matching one fixed format.
+fn parse_tokens_date(s: &str) -> Option<(String, bool)> {
+    let (mut day, mut year, mut month) = (None::<u32>, None::<u32>, None::<u32>);
+    let (mut hms, mut pm, mut am) = (None::<(u32, u32, u32)>, false, false);
+    let mut tz: Option<String> = None;
+    for raw in s.split_whitespace() {
+        let tok = raw.trim_matches(|c: char| c == ',' || c == '،' || c == '\u{060C}');
+        if tok.is_empty() {
+            continue;
+        }
+        if tok.contains(':') {
+            let parts: Vec<&str> = tok.split(':').collect();
+            let h: u32 = parts.first().and_then(|x| x.parse().ok())?;
+            let mi: u32 = parts.get(1).and_then(|x| x.parse().ok()).unwrap_or(0);
+            let se: u32 = parts.get(2).and_then(|x| x.parse().ok()).unwrap_or(0);
+            hms = Some((h, mi, se));
+            continue;
+        }
+        match tok {
+            "ص" | "AM" | "am" => { am = true; continue }
+            "م" | "PM" | "pm" => { pm = true; continue }
+            _ => {}
+        }
+        if let Some(m) = month_from(tok) {
+            month = Some(m);
+            continue;
+        }
+        if let Ok(n) = tok.parse::<u32>() {
+            if n >= 1000 && year.is_none() {
+                year = Some(n);
+            } else if day.is_none() && (1..=31).contains(&n) {
+                day = Some(n);
+            } else if year.is_none() {
+                year = Some(n);
+            }
+            continue;
+        }
+        if tz.is_none()
+            && tok.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '+' || c == '-' || c == ':')
+        {
+            tz = Some(tok.to_string());
+        }
+    }
+    let (d, mo, y) = (day?, month?, year?);
+    let (mut h, mi, se) = hms?;
+    if pm && h < 12 {
+        h += 12;
+    }
+    if am && h == 12 {
+        h = 0;
+    }
+    let naive = chrono::NaiveDate::from_ymd_opt(y as i32, mo, d)?.and_hms_opt(h, mi, se)?;
+    if let Some(off) = tz.as_deref().and_then(tz_offset_secs) {
+        let utc = naive - chrono::Duration::seconds(off);
+        return Some((utc.format("%Y-%m-%dT%H:%M:%SZ").to_string(), false));
+    }
+    let local = Local.from_local_datetime(&naive).earliest()?;
+    Some((local.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%SZ").to_string(), true))
+}
+
 fn parse_takeout_date(s: &str) -> Option<(String, bool)> {
-    let (body, tz) = match s.rsplit_once(' ') {
-        Some((_, "AM" | "PM")) => (s, None),
+    let norm = normalize_digits(s).replace('\u{202f}', " ");
+    if let Some(r) = parse_tokens_date(&norm) {
+        return Some(r);
+    }
+    let (body, tz) = match norm.rsplit_once(' ') {
+        Some((_, "AM" | "PM")) => (norm.as_str(), None),
         Some((head, tz)) if tz.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '+' || c == '-' || c == ':' || c == '\u{2212}') => (head, Some(tz)),
-        _ => (s, None),
+        _ => (norm.as_str(), None),
     };
     let naive = NaiveDateTime::parse_from_str(&body.replace('\u{202f}', " "), "%b %e, %Y, %I:%M:%S %p").ok()?;
     if let Some(off) = tz.and_then(tz_offset_secs) {
@@ -420,11 +648,17 @@ mod tests {
         std::fs::write(&f, include_str!("../tests/fixtures/watch-history.json")).unwrap();
         let stats = import_path(&c, f.to_str().unwrap()).unwrap();
         assert_eq!(stats.files, 1);
-        assert_eq!(stats.inserted, 3); // Rick Astley, Fireship, the Arabic-titled one
-        assert_eq!(stats.skipped_bad, 1); // the removed video
+        // Rick Astley, Fireship, the Arabic-titled one, and the removed video that has no URL:
+        // that last one is still something he watched, so it is kept under a synthetic id.
+        assert_eq!(stats.inserted, 4);
+        assert_eq!(stats.skipped_bad, 0);
         assert_eq!(stats.filtered, 2); // YouTube Music entry and the ad
         let n: i64 = c.query_row("SELECT COUNT(*) FROM youtube_watches", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 3);
+        assert_eq!(n, 4);
+        let removed: i64 = c
+            .query_row("SELECT COUNT(*) FROM youtube_watches WHERE video_id LIKE 'h%'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(removed, 1);
         let ar: String = c.query_row("SELECT title FROM youtube_watches WHERE video_id = 'abcdefghijk'", [], |r| r.get(0)).unwrap();
         assert_eq!(ar, "فيديو تجريبي");
         let title: String = c
@@ -477,7 +711,7 @@ mod tests {
         let html = r#"<div class="c"><a href="https://music.youtube.com/watch?v=musicmusic1">Song</a><br><a href="https://www.youtube.com/channel/UC1">Band</a><br>Dec 4, 2026, 3:04:15 PM EET</div>
 <div class="c"><a href="https://www.youtube.com/watch?v=adadadadad1">Ad</a><br><a href="https://www.youtube.com/channel/UC2">Brand</a><br>From Google Ads<br>Dec 4, 2026, 3:05:15 PM EET</div>
 <div class="c"><a href="https://www.youtube.com/watch?v=realrealrea">Real</a><br><a href="https://www.youtube.com/channel/UC3">Chan</a><br>Dec 4, 2026, 3:06:15 PM EET</div>"#;
-        let e = parse_html(html);
+        let (e, _ex) = parse_html(html);
         assert_eq!(e.len(), 3);
         assert!(matches!(e[0], Entry::Filtered));
         assert!(matches!(e[1], Entry::Filtered));
@@ -495,5 +729,64 @@ mod tests {
         let mut out = Vec::new();
         collect_history_files(dir.parent().unwrap(), &mut out);
         assert_eq!(out.len(), 1);
+    }
+
+    // --- the shapes Google actually ships, and the Arabic locale his account exports in ---
+
+    #[test]
+    fn arabic_html_dates_are_read() {
+        // Takeout HTML for an Arabic account: Arabic-Indic digits, Arabic month, Arabic AM/PM.
+        let html = r#"<div class="c"><a href="https://www.youtube.com/watch?v=arabicvid1">عنوان</a><br><a href="https://www.youtube.com/channel/UC1">قناة</a><br>٤ ديسمبر ٢٠٢٥، ٣:٠٤:١٥ م</div>"#;
+        let (e, ex) = parse_html(html);
+        assert!(ex.is_none(), "nothing should be rejected: {:?}", ex);
+        assert_eq!(e.len(), 1);
+        match &e[0] {
+            Entry::Ok(w) => {
+                assert_eq!(w.video_id, "arabicvid1");
+                assert_eq!(w.watched_at, "2025-12-04T13:04:15Z");
+            }
+            _ => panic!("arabic row must be kept"),
+        }
+    }
+
+    #[test]
+    fn json_array_without_url_keeps_the_row() {
+        // Google sometimes ships a row with a title and a time but no URL. It is a watch,
+        // not a parse failure: it gets a stable synthetic id instead of being thrown away.
+        let json = r#"[{"header":"YouTube","title":"Watched a video that has been removed","time":"2025-12-04T13:04:15.123Z"}]"#;
+        let (e, kind, ex) = parse_json(json);
+        assert_eq!(kind, "json array");
+        assert!(ex.is_none(), "no row should be rejected: {:?}", ex);
+        assert_eq!(e.len(), 1);
+        match &e[0] {
+            Entry::Ok(w) => assert!(w.video_id.starts_with('h')),
+            _ => panic!("row must be kept"),
+        }
+    }
+
+    #[test]
+    fn json_lines_and_bare_array_both_read() {
+        let lines = "{\"title\":\"Watched One\",\"time\":\"2025-12-04T13:04:15Z\",\"titleUrl\":\"https://www.youtube.com/watch?v=aaaaaaaaaaa\"}\n{\"title\":\"Watched Two\",\"time\":\"2025-12-05T13:04:15Z\",\"titleUrl\":\"https://www.youtube.com/watch?v=bbbbbbbbbbb\"}\n";
+        let (e, kind, _) = parse_json(lines);
+        assert_eq!(kind, "json lines");
+        assert_eq!(e.len(), 2);
+        assert!(matches!(e[0], Entry::Ok(_)));
+    }
+
+    #[test]
+    fn a_rejected_row_is_described() {
+        let json = r#"[{"title":"no time at all"},{"title":"Watched Fine","time":"2025-12-04T13:04:15Z","titleUrl":"https://www.youtube.com/watch?v=ccccccccccc"}]"#;
+        let (e, _kind, ex) = parse_json(json);
+        assert_eq!(e.len(), 2);
+        assert!(matches!(e[0], Entry::Bad));
+        let ex = ex.expect("a rejected row must come with an example");
+        assert!(ex.contains("no time at all"), "example should show the row: {}", ex);
+    }
+
+    #[test]
+    fn format_is_detected_from_bytes_not_from_the_name() {
+        assert!(looks_like_json("  [ {\"a\":1} ]"));
+        assert!(looks_like_json("{\"title\":\"x\"}"));
+        assert!(!looks_like_json("<div class=\"c\">x</div>"));
     }
 }

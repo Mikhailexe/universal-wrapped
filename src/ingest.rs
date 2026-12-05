@@ -124,10 +124,18 @@ fn run_import(conn: &Connection, kind: &str, ext: &str, file: &Path, work: &Path
             Err(e) => fail(e),
         },
         "youtube" => match youtube::import_path(conn, &p) {
+            // The counts have to add up on their own: rows read = new + already here + unreadable
+            // + ads. Every number is labelled so two of them can never be read against each other.
             Ok(s) => json!({"ok": true, "message": format!(
-                "YouTube: {} new videos added ({} rows read from {} file(s); {} unreadable, {} ads/YouTube Music left out{}){}.",
-                s.inserted, s.rows_seen, s.files, s.skipped_bad, s.filtered, range(&s.first, &s.last),
-                if s.assumed_local > 0 { format!(". {} dates had an unknown time zone and were read as this PC's time", s.assumed_local) } else { String::new() })}),
+                "YouTube: {} new videos added. Read {} rows from {} as {}: {} already here, {} unreadable, {} ads/YouTube Music left out{}{}{}.",
+                s.inserted, s.rows_seen, s.source, s.format, s.present, s.skipped_bad, s.filtered,
+                range(&s.first, &s.last),
+                if s.assumed_local > 0 { format!(". {} dates had no time zone and were read as this PC's time", s.assumed_local) } else { String::new() },
+                match &s.bad_example {
+                    Some(ex) => format!(". First row that could not be read: {}", ex),
+                    None if s.skipped_bad > 0 => ". The rows that failed carried no recognisable date.".to_string(),
+                    None => String::new(),
+                })}),
             Err(e) => fail(e),
         },
         _ => fail("unknown import kind"),
