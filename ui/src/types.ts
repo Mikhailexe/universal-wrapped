@@ -16,7 +16,7 @@ export type Scope = "week" | "lastweek" | "month" | "year";
 export interface NowWatching { title: string; host: string; url: string; minute: number; age_s: number }
 
 export type Period = "today" | "week" | "month" | "lastmonth" | "4weeks" | "6months" | "year" | "all";
-export type Source = "spotify" | "youtube" | "github" | "screen";
+export type Source = "spotify" | "youtube" | "github" | "screen" | "other";
 export interface Kpi { label: string; value: number | null; kind: "ms" | "count" | "hour" | "days"; note: string | null }
 export interface RankRow { name: string; sub: string; count: number; weight: number }
 export interface Tab { id: string; label: string; col: string; count_label: string | null; weight_kind: "ms" | "secs" | "bytes" | null; note: string | null; rows: RankRow[] }

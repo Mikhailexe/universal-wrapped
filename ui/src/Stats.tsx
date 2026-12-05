@@ -8,10 +8,10 @@ const PERIODS: [Period, string][] = [
   ["today", "Today"], ["week", "This week"], ["month", "This month"], ["lastmonth", "Last month"],
   ["4weeks", "Last 4 weeks"], ["6months", "Last 6 months"], ["year", "This year"], ["all", "All time"],
 ];
-const SOURCES: [Source, string][] = [["spotify", "Spotify"], ["youtube", "YouTube"], ["github", "GitHub"], ["screen", "Screen time"]];
-const NO_ROWS: Record<Source, Key> = { spotify: "stat.noRowsSpotify", youtube: "stat.noRowsYoutube", github: "stat.noRowsGithub", screen: "stat.noRowsScreen" };
-const TITLES: Record<Source, string> = { spotify: "Listening", youtube: "Watching", github: "Committing", screen: "Screen time" };
-const SRC_NAME: Record<Source, string> = { spotify: "Spotify", youtube: "YouTube", github: "GitHub", screen: "screen time" };
+const SOURCES: [Source, string][] = [["spotify", "Spotify"], ["youtube", "YouTube"], ["github", "GitHub"], ["screen", "Screen time"], ["other", "Other media"]];
+const NO_ROWS: Record<Source, Key> = { spotify: "stat.noRowsSpotify", youtube: "stat.noRowsYoutube", github: "stat.noRowsGithub", screen: "stat.noRowsScreen", other: "stat.noRowsOther" };
+const TITLES: Record<Source, string> = { spotify: "Listening", youtube: "Watching", github: "Committing", screen: "Screen time", other: "Playing" };
+const SRC_NAME: Record<Source, string> = { spotify: "Spotify", youtube: "YouTube", github: "GitHub", screen: "screen time", other: "Other media" };
 const day = (s: string | null | undefined) => (s ? s.slice(0, 10) : "?");
 
 /* A person says 3 الفجر and 8 بالليل, not 03:00 and 20:00. */
@@ -111,7 +111,7 @@ function DotRing({ pct, value, sub, label }: { pct: number; value: string; sub?:
 
 export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wrapped" | "data") => void }) {
   const [source, setSourceOnly] = useState<Source>(
-    () => (hashGet(/source=(spotify|youtube|github|screen)/) as Source) || (getSetting("ui.stats.source", "spotify") as Source)
+    () => (hashGet(/source=(spotify|youtube|github|screen|other)/) as Source) || (getSetting("ui.stats.source", "spotify") as Source)
   );
   const [period, setPeriodOnly] = useState<Period>(
     () => (hashGet(/period=(\w+)/) as Period) || (getSetting("ui.stats.period", "week") as Period)
@@ -179,6 +179,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
     : source === "spotify" ? tf("stat.ofListening", { dur: durText(hero.value) })
     : source === "youtube" ? counted(hero.value, ["video", "videos"], ["فيديو واحد", "فيديوهين", "فيديوهات", "فيديو"])
     : source === "github" ? counted(hero.value, ["commit", "commits"], ["كوميت واحد", "كوميتين", "كوميتات", "كوميت"])
+    : source === "other" ? tf("stat.ofPlayback", { dur: durText(hero.value) })
     : tf("stat.atScreen", { dur: durText(hero.value) });
 
   const recentTitle = t(`stat.recent.${source}` as Key);

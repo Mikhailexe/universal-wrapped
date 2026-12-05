@@ -46,6 +46,7 @@ code { overflow-wrap: anywhere; }
   --a-youtube: #d0594f;
   --a-github: #936bd2;
   --a-screen: #2988dc;
+  --a-other: #a98b52;
   color-scheme: dark;
 }
 
@@ -69,6 +70,7 @@ code { overflow-wrap: anywhere; }
   --a-youtube: #7d2f29;
   --a-github: #573982;
   --a-screen: #004699;
+  --a-other: #6d4a12;
   color-scheme: light;
 }
 
@@ -325,6 +327,7 @@ code { overflow-wrap: anywhere; }
 .p-app[data-src="youtube"] { --acc: var(--a-youtube); }
 .p-app[data-src="github"] { --acc: var(--a-github); }
 .p-app[data-src="screen"] { --acc: var(--a-screen); }
+.p-app[data-src="other"] { --acc: var(--a-other); }
 
 /* The tracker state is an honesty signal, so it stays in the top bar, printed
    rather than illuminated: a hairline box and a small square, no glow. */

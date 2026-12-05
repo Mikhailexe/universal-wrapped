@@ -34,6 +34,9 @@ enum Source {
     Youtube,
     Github,
     Screen,
+    /// Anything else the Windows media session reports: a player of its own, or a site in a browser
+    /// that is not YouTube. It has its own table so it is never printed as a video.
+    Other,
 }
 
 impl Source {
@@ -43,7 +46,8 @@ impl Source {
             "youtube" => Ok(Source::Youtube),
             "github" => Ok(Source::Github),
             "screen" => Ok(Source::Screen),
-            _ => Err("bad source, use spotify, youtube, github or screen".into()),
+            "other" => Ok(Source::Other),
+            _ => Err("bad source, use spotify, youtube, github, screen or other".into()),
         }
     }
     /// What by-hour, by-weekday and heatmap values are measured in.
@@ -51,6 +55,7 @@ impl Source {
         match self {
             Source::Spotify => "ms",
             Source::Screen => "secs",
+            Source::Other => "ms",
             _ => "count",
         }
     }
@@ -72,6 +77,10 @@ impl Source {
             Source::Screen => vec![
                 TabMeta { id: "apps", label: "Apps", col: "App", count_label: None, weight_kind: Some("secs") },
                 TabMeta { id: "windows", label: "Windows", col: "Window title", count_label: None, weight_kind: Some("secs") },
+            ],
+            Source::Other => vec![
+                TabMeta { id: "players", label: "Players", col: "Player", count_label: Some("Plays"), weight_kind: Some("ms") },
+                TabMeta { id: "titles", label: "Titles", col: "Title", count_label: Some("Plays"), weight_kind: Some("ms") },
             ],
         }
     }
@@ -104,6 +113,25 @@ fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Resu
                     items.push((2, album, artist.clone()));
                 }
                 out.push(Ev { ts, w: ms, items, uniq: format!("{}\u{1}{}", track, artist) });
+            }
+        }
+        Source::Other => {
+            let mut st = conn
+                .prepare("SELECT ended_at, player, title, ms_played FROM other_media WHERE ended_at >= ?1 AND ended_at < ?2 AND ms_played >= ?3 ORDER BY ended_at")
+                .map_err(e)?;
+            let rows = st
+                .query_map(params![f, t, MIN_MS], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, i64>(3)?)))
+                .map_err(e)?;
+            for row in rows {
+                let (at, player, title, ms) = row.map_err(e)?;
+                let Some(ts) = parse_utc(&at) else { continue };
+                // Two tabs only (players, titles), so no album item: an index past the tab list
+                // would panic the ranking pass.
+                let mut items = vec![(0, title.clone(), player.clone())];
+                if !player.is_empty() {
+                    items.push((1, player.clone(), String::new()));
+                }
+                out.push(Ev { ts, w: ms, items, uniq: format!("{}\u{1}{}", title, player) });
             }
         }
         Source::Youtube => {
@@ -262,6 +290,11 @@ fn source_range_ts(conn: &Connection, src: Source) -> (Option<i64>, Option<i64>)
                 Ok((parse(r.get(0)?), parse(r.get(1)?)))
             })
             .unwrap_or((None, None)),
+        Source::Other => conn
+            .query_row("SELECT MIN(ended_at), MAX(ended_at) FROM other_media", [], |r| {
+                Ok((parse(r.get(0)?), parse(r.get(1)?)))
+            })
+            .unwrap_or((None, None)),
         Source::Github => conn
             .query_row("SELECT MIN(committed_at), MAX(committed_at) FROM github_commits", [], |r| {
                 Ok((parse(r.get(0)?), parse(r.get(1)?)))
@@ -276,6 +309,7 @@ fn row_count(conn: &Connection, src: Source) -> i64 {
         Source::Spotify => "spotify_plays",
         Source::Youtube => "youtube_watches",
         Source::Github => "github_commits",
+        Source::Other => "other_media",
     };
     conn.query_row(&format!("SELECT COUNT(*) FROM {}", table), [], |r| r.get(0)).unwrap_or(0)
 }
@@ -390,6 +424,13 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
             kpi("Active days", Some(active_days), "count", Some("days with a commit".into())),
             kpi("Longest streak", Some(longest_streak(&active)), "days", Some("days in a row".into())),
             kpi("Peak hour", peak, "hour", Some("most commits".into())),
+        ],
+        Source::Other => vec![
+            kpi("Other media", Some(total_w), "ms", change_note),
+            kpi("Plays", Some(evs.len() as i64), "count", Some("plays counted".into())),
+            kpi("Players", Some(distinct[1] as i64), "count", Some("different players".into())),
+            kpi("Titles", Some(distinct[0] as i64), "count", Some("different titles".into())),
+            kpi("Peak hour", peak, "hour", Some("most playing".into())),
         ],
         Source::Screen => vec![
             kpi("Screen time", Some(total_w * 1000), "ms", change_note),
@@ -506,6 +547,10 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
             vec!["Source: the GitHub API (commits from your most recently pushed repos). Times are commit times in your local timezone."],
             vec!["stars", "pull request counts", "lines changed"],
         ),
+        Source::Other => (
+            vec!["Source: the Windows media session, for any player or site that is neither Spotify nor YouTube. Under 30 seconds is a skip."],
+            vec!["site names", "playback position", "video quality"],
+        ),
         Source::Screen => (
             vec!["Source: the local tracker (active window sampled every few seconds, gaps over 30 seconds are not counted). Time while the tracker is off is missing."],
             vec!["idle detection", "per-site breakdown"],
@@ -560,6 +605,15 @@ fn recent_json(conn: &Connection, src: Source) -> Result<Vec<Value>, String> {
                 }
             }
         }
+        Source::Other => {
+            let mut st = conn.prepare("SELECT ended_at, title, player FROM other_media WHERE ms_played >= ?1 ORDER BY ended_at DESC LIMIT 12").map_err(e)?;
+            for r in st.query_map(params![MIN_MS], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(e)? {
+                let (at, t, pl) = r.map_err(e)?;
+                if let Some(ts) = parse_utc(&at) {
+                    out.push(json!({"title": t, "sub": pl, "ts": ts}));
+                }
+            }
+        }
         Source::Github => {
             let mut st = conn.prepare("SELECT committed_at, message, repo FROM github_commits ORDER BY committed_at DESC LIMIT 12").map_err(e)?;
             for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(e)? {
@@ -604,7 +658,7 @@ mod tests {
     #[test]
     fn empty_db_shows_no_numbers() {
         let c = mem();
-        for s in ["spotify", "youtube", "github", "screen"] {
+        for s in ["spotify", "youtube", "github", "screen", "other"] {
             let v = stats_json(&c, s, "week").unwrap();
             assert_eq!(v["kpis"].as_array().unwrap().len(), 5, "{}", s);
             assert!(v["kpis"][4]["value"].is_null());
@@ -616,7 +670,7 @@ mod tests {
     #[test]
     fn nothing_imported_is_not_a_row_of_zeroes() {
         let c = mem();
-        for s in ["spotify", "youtube", "github", "screen"] {
+        for s in ["spotify", "youtube", "github", "screen", "other"] {
             let v = stats_json(&c, s, "week").unwrap();
             assert_eq!(v["state"], "nothing_imported", "{}", s);
             for k in v["kpis"].as_array().unwrap() {
@@ -625,6 +679,40 @@ mod tests {
             assert!(v["range"]["first"].is_null());
             assert!(v["coverage"].is_null());
         }
+    }
+
+    /// The fifth source has two tabs, not three. An album item pushed as a third tab index used to
+    /// panic the whole page (index out of bounds in the ranking pass), so this test holds the shape.
+    #[test]
+    fn other_media_has_its_own_page_and_skips_shorts() {
+        let c = mem();
+        for (at, player, title, ms) in [
+            ("2026-12-04T22:40:00Z", "VLC", "Interstellar.mkv", 5_400_000i64),
+            ("2026-12-04T19:20:00Z", "Audible", "Chapter 4", 1_200_000),
+            ("2026-12-03T21:00:00Z", "VLC", "Interstellar.mkv", 2_100_000),
+            ("2026-12-02T10:58:00Z", "VLC", "Skipped", 12_000),
+        ] {
+            c.execute(
+                "INSERT INTO other_media (ended_at, player, title, album, ms_played, week) VALUES (?1, ?2, ?3, '', ?4, substr(?1, 1, 10))",
+                params![at, player, title, ms],
+            )
+            .unwrap();
+        }
+        let v = stats_json(&c, "other", "all").unwrap();
+        assert_eq!(v["state"], "ok");
+        let kpis = v["kpis"].as_array().unwrap();
+        assert_eq!(kpis.len(), 5);
+        assert_eq!(kpis[1]["value"], 3, "the 12-second row is a skip");
+        assert_eq!(kpis[2]["value"], 2, "players");
+        assert_eq!(kpis[3]["value"], 2, "titles");
+        let tabs = v["tabs"].as_array().unwrap();
+        assert_eq!(tabs.len(), 2);
+        assert_eq!(tabs[0]["label"], "Players");
+        assert_eq!(tabs[1]["label"], "Titles");
+        assert_eq!(tabs[0]["rows"].as_array().unwrap().len(), 2, "one row per player");
+        assert_eq!(v["recent"].as_array().unwrap().len(), 3);
+        assert_eq!(row_count(&c, Source::Other), 4);
+        assert!(source_range_ts(&c, Source::Other).0.is_some());
     }
 
     #[test]
