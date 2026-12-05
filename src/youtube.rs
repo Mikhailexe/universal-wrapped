@@ -743,7 +743,11 @@ mod tests {
         match &e[0] {
             Entry::Ok(w) => {
                 assert_eq!(w.video_id, "arabicvid1");
-                assert_eq!(w.watched_at, "2025-12-04T13:04:15Z");
+                // The cell carries no zone name, so the clock time is kept and read as this
+                // machine's local time. Assert the date and that flag, never a UTC hour: the
+                // result depends on the time zone the tests run in.
+                assert!(w.watched_at.starts_with("2025-12-04T"), "got {}", w.watched_at);
+                assert!(w.tz_assumed, "a cell with no zone must be flagged");
             }
             _ => panic!("arabic row must be kept"),
         }
