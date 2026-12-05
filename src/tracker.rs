@@ -179,9 +179,23 @@ pub fn idle_seconds() -> Option<u64> {
     None
 }
 
+/// The database failure in words a person can act on. The raw error carries a path and an SQLite
+/// code, which is useful in a log and useless in a tooltip.
+fn plain_reason(db: &str) -> String {
+    if db.is_empty() {
+        String::new()
+    } else if db.contains("cannot open database") {
+        "cannot open its database file".to_string()
+    } else if db.contains("write failed") {
+        "cannot write to its database".to_string()
+    } else {
+        db.to_string()
+    }
+}
+
 /// Human-readable tracker state for the tray tooltip (Windows limits tooltips to ~127 chars).
 pub fn status_line() -> String {
-    let db = get_err(&DB_ERR);
+    let db = plain_reason(&get_err(&DB_ERR));
     let s = if !RUNNING.load(Ordering::Relaxed) {
         if db.is_empty() { "tracker not running".to_string() } else { format!("TRACKER STOPPED: {}", db) }
     } else if !db.is_empty() {
@@ -203,6 +217,7 @@ pub fn status_json() -> serde_json::Value {
         "idle": IDLE.load(Ordering::Relaxed),
         "last_write_s_ago": if last > 0 { Some(now - last) } else { None },
         "db_error": get_err(&DB_ERR),
+        "reason": plain_reason(&get_err(&DB_ERR)),
         "music_error": get_err(&MUSIC_ERR),
         "line": status_line(),
     })

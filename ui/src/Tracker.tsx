@@ -5,6 +5,7 @@ type Status = {
   idle: boolean;
   last_write_s_ago: number | null;
   db_error: string;
+  reason?: string;
   music_error: string;
   line: string;
 };
@@ -29,11 +30,13 @@ export default function TrackerPill() {
   const ago = s.last_write_s_ago;
   let text = "tracking";
   let tone: "ok" | "warn" | "bad" = "ok";
+  /* A stopped tracker says why in plain words, because that is the failure he could hit and not
+     understand: the database file could not be opened or written. */
   if (!s.running) {
-    text = "tracker not running";
+    text = s.reason ? `tracker stopped: ${s.reason}` : "tracker not running";
     tone = "bad";
   } else if (s.db_error) {
-    text = "tracker problem";
+    text = s.reason ? `tracker problem: ${s.reason}` : "tracker problem";
     tone = "bad";
   } else if (s.idle) {
     text = "idle, not recording";
