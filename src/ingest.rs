@@ -62,9 +62,45 @@ fn range(first: &Option<String>, last: &Option<String>) -> String {
 }
 
 /// Handles POST /api/import?kind=spotify|youtube|db&name=<file name>; `upload` is the saved body.
+
+/// Decodes %XX escapes, which is how the page hands over a file name. Anything malformed is left
+/// as it came, so a name is never lost to a bad byte.
+fn percent_decode(s: &str) -> String {
+    let b = s.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' && i + 2 < b.len() {
+            let hex = std::str::from_utf8(&b[i + 1..i + 3]).ok();
+            if let Some(h) = hex {
+                if let Ok(v) = u8::from_str_radix(h, 16) {
+                    out.push(v);
+                    i += 3;
+                    continue;
+                }
+            }
+        }
+        out.push(b[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).to_string()
+}
+
 pub fn import_upload(conn: &Connection, target: &str, upload: &Path) -> Value {
     let kind = q(target, "kind").unwrap_or_default();
-    let ext = ext_of(&q(target, "name").unwrap_or_default());
+    // The page sends the picked name percent-encoded, so an Arabic file name arrives as %D8%B3...
+    // Decode it here, or the card would print the escaping instead of the name he saw.
+    let picked = percent_decode(&q(target, "name").unwrap_or_default());
+    let ext = ext_of(&picked);
+    // The name he picked travels with the upload. Keep it on the temp copy, so the card can say
+    // which file it read instead of a generic "upload.json".
+    let safe_name: String = std::path::Path::new(&picked)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_string())
+        .unwrap_or_default()
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
     let work = std::env::temp_dir().join(format!(
         "wrapped-import-{}-{}",
         std::process::id(),
@@ -73,7 +109,13 @@ pub fn import_upload(conn: &Connection, target: &str, upload: &Path) -> Value {
     if let Err(e) = fs::create_dir_all(&work) {
         return fail(format!("cannot create a temp folder: {}", e));
     }
-    let file: PathBuf = work.join(if ext.is_empty() { "upload".to_string() } else { format!("upload.{}", ext) });
+    let file: PathBuf = work.join(if !safe_name.is_empty() {
+        safe_name
+    } else if ext.is_empty() {
+        "upload".to_string()
+    } else {
+        format!("upload.{}", ext)
+    });
     if fs::rename(upload, &file).is_err() {
         if let Err(e) = fs::copy(upload, &file) {
             let _ = fs::remove_dir_all(&work);
