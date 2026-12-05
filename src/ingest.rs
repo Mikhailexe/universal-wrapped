@@ -169,8 +169,9 @@ fn run_import(conn: &Connection, kind: &str, ext: &str, file: &Path, work: &Path
             // The counts have to add up on their own: rows read = new + already here + unreadable
             // + ads. Every number is labelled so two of them can never be read against each other.
             Ok(s) => json!({"ok": true, "message": format!(
-                "YouTube: {} new videos added. Read {} rows from {} as {}: {} already here, {} unreadable, {} ads/YouTube Music left out{}{}{}.",
-                s.inserted, s.rows_seen, s.source, s.format, s.present, s.skipped_bad, s.filtered,
+                "YouTube: {} new videos added. Read {} rows from {} as {}: {} already here, {} unreadable, {} ads/YouTube Music left out, {} searches and other activity left out{}{}{}{}.",
+                s.inserted, s.rows_seen, s.source, s.format, s.present, s.skipped_bad, s.filtered, s.not_watch,
+                if s.unlinked > 0 { format!(", {} of the videos have no link left (removed since) and were kept", s.unlinked) } else { String::new() },
                 range(&s.first, &s.last),
                 if s.assumed_local > 0 { format!(". {} dates had no time zone and were read as this PC's time", s.assumed_local) } else { String::new() },
                 match &s.bad_example {

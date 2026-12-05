@@ -156,7 +156,7 @@ code { overflow-wrap: anywhere; }
 .p-nav button { font-size: 9.5px; letter-spacing: 0.18em; padding-bottom: 2px; border-bottom: 1px solid transparent; }
 .p-nav button.on { color: var(--ink); border-bottom-color: var(--ink); }
 .p-nav button:hover { color: var(--ink-2); }
-.p-topright { margin-left: auto; display: flex; align-items: center; gap: 14px; }
+.p-topright { margin-left: auto; display: flex; align-items: center; gap: 14px; flex-wrap: wrap; justify-content: flex-end; }
 .p-toggle {
   font-size: 9px;
   letter-spacing: 0.16em;
@@ -337,9 +337,17 @@ code { overflow-wrap: anywhere; }
 
 /* The tracker state is an honesty signal, so it stays in the top bar, printed
    rather than illuminated: a hairline box and a small square, no glow. */
+/* The chip is a label, not a flexible box: it must never shrink or clip. A squeezed chip cuts
+   بيتتبع to a fragment that reads as a different word, which is worse than pushing the row to
+   wrap. The right-hand group wraps instead. */
 .p-top .t-pill {
   display: inline-flex;
   align-items: center;
+  flex: 0 0 auto;
+  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  max-width: none;
   gap: 7px;
   font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace;
   font-size: 9px;
@@ -611,7 +619,7 @@ html[dir="rtl"] .p-foot p,
 html[dir="rtl"] .p-empty,
 html[dir="rtl"] .p-note { overflow-wrap: anywhere; }
 html[dir="rtl"] .p-top { gap: 20px; }
-html[dir="rtl"] .p-top .t-pill { letter-spacing: 0; line-height: 1.5; padding-block: 3px; }
+html[dir="rtl"] .p-top .t-pill { letter-spacing: 0; line-height: 1.5; padding-block: 3px; flex: 0 0 auto; white-space: nowrap; }
 
 /* Tracking is a Latin device: a letter-spaced Arabic word falls apart into loose letters, because
    the gap lands between joined glyphs. Arabic takes none, and the tracked capitals of the furniture

@@ -21,6 +21,10 @@ pub struct ImportStats {
     pub skipped_bad: usize,
     /// What the file looked like: "json array", "json lines", "html".
     pub format: String,
+    /// Watched videos that carry no link (removed or private since).
+    pub unlinked: usize,
+    /// Rows that are activity but not a watch: searches, comments, page visits.
+    pub not_watch: usize,
     /// One rejected row, so a failure names its own shape instead of only counting itself.
     pub bad_example: Option<String>,
     /// The file or folder the user picked, as they picked it.
@@ -44,9 +48,43 @@ struct Watch {
 
 enum Entry {
     Ok(Watch),
+    /// A watch with no link: the video was removed or made private after he watched it. Still a
+    /// watch, and still counted, but it cannot be looked up, so it carries a stable made-up id.
+    Unlinked(Watch),
     /// Ad or YouTube Music: not a video the user watched.
     Filtered,
+    /// A row that is activity but not a watch: a search, a comment, a page visit.
+    NotAWatch,
     Bad,
+}
+
+
+/// Stores one watch and keeps the running counts. Shared by linked and unlinked rows.
+fn record_watch(conn: &Connection, stats: &mut ImportStats, w: Watch) -> Result<(), String> {
+    if w.tz_assumed {
+        stats.assumed_local += 1;
+    }
+    // The tracker may already have recorded this watch from the media session. The import is the
+    // more exact record, so the live row goes, the same rule Spotify uses.
+    drop_live_duplicate(conn, &w.watched_at, &w.title);
+    let changed = conn
+        .execute(
+            "INSERT OR IGNORE INTO youtube_watches (video_id, watched_at, title, channel, week, source)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'export')",
+            params![w.video_id, w.watched_at, w.title, w.channel, util::iso_week(&w.watched_at)],
+        )
+        .map_err(|e| e.to_string())?;
+    stats.inserted += changed;
+    if changed == 0 {
+        stats.present += 1;
+    }
+    if stats.first.is_none() || Some(&w.watched_at) < stats.first.as_ref() {
+        stats.first = Some(w.watched_at.clone());
+    }
+    if stats.last.is_none() || Some(&w.watched_at) > stats.last.as_ref() {
+        stats.last = Some(w.watched_at.clone());
+    }
+    Ok(())
 }
 
 pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String> {
@@ -73,6 +111,8 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
         inserted: 0,
         present: 0,
         skipped_bad: 0,
+        unlinked: 0,
+        not_watch: 0,
         format: String::new(),
         bad_example: None,
         source: String::new(),
@@ -111,31 +151,14 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
         for w in watches {
             stats.rows_seen += 1;
             match w {
+                Entry::NotAWatch => stats.not_watch += 1,
                 Entry::Filtered => stats.filtered += 1,
-                Entry::Ok(w) => {
-                    if w.tz_assumed {
-                        stats.assumed_local += 1;
-                    }
-                    // The tracker may already have recorded this watch from the media session. The
-                    // import is the more exact record, so the live row goes, the same rule Spotify uses.
-                    drop_live_duplicate(conn, &w.watched_at, &w.title);
-                    let changed = conn
-                        .execute(
-                            "INSERT OR IGNORE INTO youtube_watches (video_id, watched_at, title, channel, week, source)
-                             VALUES (?1, ?2, ?3, ?4, ?5, 'export')",
-                            params![w.video_id, w.watched_at, w.title, w.channel, util::iso_week(&w.watched_at)],
-                        )
-                        .map_err(|e| e.to_string())?;
-                    stats.inserted += changed;
-                    if changed == 0 {
-                        stats.present += 1;
-                    }
-                    if stats.first.is_none() || Some(&w.watched_at) < stats.first.as_ref() {
-                        stats.first = Some(w.watched_at.clone());
-                    }
-                    if stats.last.is_none() || Some(&w.watched_at) > stats.last.as_ref() {
-                        stats.last = Some(w.watched_at.clone());
-                    }
+                Entry::Ok(w) => record_watch(conn, &mut stats, w)?,
+                Entry::Unlinked(w) => {
+                    // Counted as a watch, and also named on its own, because a thousand of them in
+                    // one export is worth knowing about and is not a failure.
+                    stats.unlinked += 1;
+                    record_watch(conn, &mut stats, w)?;
                 }
                 Entry::Bad => stats.skipped_bad += 1,
             }
@@ -367,6 +390,26 @@ fn parse_json_item(item: &Value) -> Entry {
 /// Takeout HTML: repeated blocks of a video link, a channel link, then a
 /// timestamp line, all inside one div.
 fn parse_html(text: &str) -> (Vec<Entry>, Option<String>) {
+    // Google ships two HTML shapes: a plain list of watch cells, and a "My Activity" page where
+    // every activity is its own <div class="outer-cell">. The second one also holds searches and
+    // page visits, and watches whose video no longer carries a link, so the rows are walked as
+    // rows and classified, not found by looking for a link.
+    if text.contains("outer-cell") {
+        let mut out = Vec::new();
+        let mut example: Option<String> = None;
+        let mut rest = text;
+        while let Some(pos) = rest.find("outer-cell") {
+            rest = &rest[pos + "outer-cell".len()..];
+            let end = rest.find("outer-cell").unwrap_or(rest.len());
+            let cell = &rest[..end];
+            let e = parse_html_cell(cell);
+            if matches!(e, Entry::Bad) && example.is_none() {
+                example = Some(trunc(strip_tags(cell).trim(), 90));
+            }
+            out.push(e);
+        }
+        return (out, example);
+    }
     let mut out = Vec::new();
     let mut example: Option<String> = None;
     let mut rest = text;
@@ -391,8 +434,59 @@ fn parse_html(text: &str) -> (Vec<Entry>, Option<String>) {
 }
 
 fn parse_html_cell(cell: &str) -> Entry {
-    let Some(w) = parse_html_cell_inner(cell) else { return Entry::Bad };
+    // The caption block ("Products:", "Why is this here?") is furniture and carries its own links,
+    // so the row body stops before it.
+    let body = cell.split("mdl-typography--caption").next().unwrap_or(cell);
+    let links = extract_links(body);
+    let is_ad = cell.contains("From Google Ads");
+    // A row is a watch only when it says he watched something. A search for a YouTube link is a
+    // search, even though it carries a video URL.
+    let row_text = strip_tags(&body.replace("<br>", "\n"));
+    let watched_action = row_text.contains("Watched");
+    let has_watch_link = links.iter().any(|(h, _)| h.contains("watch?v=") || h.contains("youtu.be/"));
+    if !has_watch_link || !watched_action {
+        let text = row_text;
+        if is_ad {
+            return Entry::Filtered;
+        }
+        if !watched_action {
+            // A search, a comment, a page visit: real activity, not a video he watched.
+            return Entry::NotAWatch;
+        }
+        // He watched something and the row has no link: removed or made private since.
+        let Some((watched_at, tz_assumed)) = date_from_cell(body) else { return Entry::NotAWatch };
+        let title = text
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty() && *l != "Watched" && !l.starts_with("Watched at"))
+            .map(|l| l.trim_start_matches("Watched").trim().to_string())
+            .unwrap_or_default();
+        let video_id = synthetic_id(&format!("{}{}", title, watched_at), &watched_at);
+        return Entry::Unlinked(Watch { video_id, watched_at, title, channel: String::new(), tz_assumed });
+    }
+    let Some(w) = parse_html_cell_inner(body) else { return Entry::Bad };
     w
+}
+
+/// The timestamp of a history row: the first line after the links that reads as a date. Lines are
+/// split on <br>, which the plain tag stripper drops without leaving a break behind.
+fn date_from_cell(cell: &str) -> Option<(String, bool)> {
+    let after = cell.rfind("</a>").map(|i| &cell[i + 4..]).unwrap_or(cell);
+    let cleaned = after
+        .replace("<br>", "\n")
+        .replace("<br/>", "\n")
+        .replace("<br />", "\n");
+    let text = strip_tags(&cleaned);
+    for line in text.lines().rev() {
+        let l = line.trim();
+        if l.is_empty() {
+            continue;
+        }
+        if let Some(r) = parse_takeout_date(l) {
+            return Some(r);
+        }
+    }
+    None
 }
 
 fn parse_html_cell_inner(cell: &str) -> Option<Entry> {
@@ -407,15 +501,7 @@ fn parse_html_cell_inner(cell: &str) -> Option<Entry> {
         .find(|(href, _)| href.contains("/channel/") || href.contains("/@"))
         .map(|(_, text)| text.clone())
         .unwrap_or_default();
-    // The timestamp is the text after the last </a> in the cell.
-    let after = cell.rfind("</a>").map(|i| &cell[i + 4..]).unwrap_or("");
-    let date_line = strip_tags(after)
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty())
-        .last()?
-        .to_string();
-    let (watched_at, tz_assumed) = parse_takeout_date(&date_line)?;
+    let (watched_at, tz_assumed) = date_from_cell(cell)?;
     Some(Entry::Ok(Watch {
         video_id,
         watched_at,
@@ -785,6 +871,19 @@ mod tests {
         assert!(matches!(e[0], Entry::Bad));
         let ex = ex.expect("a rejected row must come with an example");
         assert!(ex.contains("no time at all"), "example should show the row: {}", ex);
+    }
+
+    #[test]
+    fn dbg_real_shape() {
+        let d = parse_takeout_date("3 Dec 2026, 19:12:46 EET");
+        assert!(d.is_some(), "day-first date must parse");
+        assert_eq!(d.unwrap().0, "2026-12-03T17:12:46Z");
+        let cell = "<a href=\"https://www.youtube.com/watch?v=j7TR6neScMg\">عنوان</a><br>Watched at 17:12<br>3 Dec 2026, 19:12:46 EET<br></div>";
+        match parse_html_cell(cell) {
+            Entry::Ok(w) => assert_eq!(w.watched_at, "2026-12-03T17:12:46Z"),
+            Entry::Filtered => panic!("cell classified as filtered"),
+            Entry::Bad => panic!("cell rejected"),
+        }
     }
 
     #[test]

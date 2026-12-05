@@ -366,8 +366,11 @@ fn main() {
         Cmd::Youtube(YoutubeCmd::Import { path }) => match youtube::import_path(&conn, &path) {
             Ok(s) => {
                 println!("Read {} as {} ({} file(s)).", s.source, s.format, s.files);
-                println!("  {} rows read: {} new, {} already here, {} unreadable, {} ads/YouTube Music left out",
-                    s.rows_seen, s.inserted, s.present, s.skipped_bad, s.filtered);
+                println!("  {} rows read: {} new, {} already here, {} unreadable, {} ads/YouTube Music left out, {} searches and other activity left out",
+                    s.rows_seen, s.inserted, s.present, s.skipped_bad, s.filtered, s.not_watch);
+                if s.unlinked > 0 {
+                    println!("  {} of the videos have no link left (removed since) and were kept", s.unlinked);
+                }
                 if let Some(ex) = &s.bad_example {
                     println!("  first row that could not be read: {}", ex);
                 }
