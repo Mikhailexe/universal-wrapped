@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Paper, Wordmark, fmtN, durText } from "./Print";
-import { t, tf, type Key } from "./i18n";
+import { t, tf, label, type Key } from "./i18n";
 
 type Msg = { ok: boolean; text: string } | null;
 type Info = Record<string, number | string> | null;
@@ -207,7 +207,7 @@ function MediaProbe() {
     <div className="p-note">
       <b>{t("data.mediaSession")}</b> {t("data.mediaLede")}{" "}
       <button className="p-btn p-btn-sm" onClick={load}>{t("data.readAgain")}</button>
-      {err && <p className="p-empty">{err}</p>}
+      {err && <p className="p-empty">{label(err)}</p>}
       {lines.map((l, i) => (
         <p key={i} className="p-mono" style={{ margin: "5px 0 0", fontSize: 10.5, lineHeight: 1.5, overflowWrap: "anywhere" }}>{l}</p>
       ))}
@@ -486,7 +486,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
                 .map(([k, v]) => (
                   <div className="p-kvrow" key={k} style={{ borderBottom: 0 }}>
                     <div className="p-kv">
-                      <span className="k">{k.replace(/_/g, " ")}</span>
+                      <span className="k">{label(k.replace(/_/g, " "))}</span>
                       <i className="lead" />
                       <span className="v p-num" style={{ fontSize: 14 }}>{fmtN(v as number)}</span>
                     </div>
