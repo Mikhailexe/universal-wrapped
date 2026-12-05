@@ -224,12 +224,32 @@ function Where() {
   );
 }
 
+/** Which file this page is reading. A page reading a database the person did not mean prints
+ *  honest numbers about the wrong life, so the path is printed on the paper, not only on Data. */
+function DbFile() {
+  const [p, setP] = useState("");
+  useEffect(() => {
+    fetch("/api/info")
+      .then((r) => r.json())
+      .then((j) => setP(String((j.db && j.db.path) || "")))
+      .catch(() => setP(""));
+  }, []);
+  if (!p) return null;
+  return (
+    <div className="p-dbfile">
+      <span className="p-lb">{t("label.dbFile")}</span>
+      <span dir="ltr">{p}</span>
+    </div>
+  );
+}
+
 export function Paper({ view, go, children, src }: { view: View; go: (v: View) => void; children: React.ReactNode; src?: string }) {
   return (
     <div className={`p-app${STATIC ? " g-static" : ""}`} data-src={src}>
       <PrintTop view={view} go={go} />
       <Where />
       {children}
+      <DbFile />
     </div>
   );
 }

@@ -286,6 +286,12 @@ code { overflow-wrap: anywhere; }
   padding-top: 14px;
 }
 .p-foot p { margin: 0; font-size: 11.5px; line-height: 1.5; color: var(--faint); }
+/* The file this page read, printed small at the very bottom of the sheet. */
+.p-dbfile {
+  margin: 14px 0 0; padding-top: 8px; border-top: 1px solid var(--l1);
+  display: flex; gap: 10px; align-items: baseline;
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.12em; color: var(--faint);
+}
 .p-foot b { color: var(--ink-2); font-weight: 500; }
 .p-foot .p-lb { display: block; margin-bottom: 4px; }
 
