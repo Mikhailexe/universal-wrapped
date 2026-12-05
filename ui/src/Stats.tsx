@@ -128,7 +128,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
     <Paper view="stats" go={go} src={source}>
       <div className="p-mast">
         <div>
-          <span className="p-lb">Section 01 / {SRC_NAME[source]}</span>
+          <span className="p-lb">Page 01 / {SRC_NAME[source]}</span>
           <h1 className="p-disp">{TITLES[source]}</h1>
           <p className="p-ital">{tagline}</p>
         </div>
@@ -162,7 +162,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
           <div>
             <section className="p-sec">
               <div className="p-sechead">
-                <span className="p-lb">02 / The measure</span>
+                <span className="p-lb">01 / The measure</span>
                 <span className="p-lb p-lb-2">{d.label}</span>
               </div>
               <div className="p-hero">
@@ -207,7 +207,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
 
             <section className="p-sec">
               <div className="p-sechead">
-                <span className="p-lb">03 / {tab?.label ?? "Ranked"}</span>
+                <span className="p-lb">02 / {tab?.label ?? "Ranked"}</span>
                 <span className="p-lb p-lb-2">
                   {d.tabs.map((x, i) => (
                     <button key={x.id} className="p-tab" style={{ marginLeft: 10, color: i === tabIdx ? "var(--ink)" : undefined, borderBottom: i === tabIdx ? "1px solid var(--ink)" : "1px solid transparent", paddingBottom: 2, letterSpacing: "0.14em", fontSize: 9.5 }}
@@ -265,7 +265,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
           <div>
             <section className="p-sec">
               <div className="p-sechead">
-                <span className="p-lb">04 / The rhythm</span>
+                <span className="p-lb">03 / The rhythm</span>
                 <span className="p-lb p-lb-2">peak {peak === null ? "none" : hourLabel(peak)}</span>
               </div>
               <div className="p-chart">
@@ -297,7 +297,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
 
             <section className="p-sec">
               <div className="p-sechead">
-                <span className="p-lb">05 / The gauges</span>
+                <span className="p-lb">04 / The gauges</span>
                 <span className="p-lb p-lb-2">{d.label}</span>
               </div>
               <div className="p-rings">
@@ -311,7 +311,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
             {d.coverage && (
               <section className="p-sec">
                 <div className="p-sechead">
-                  <span className="p-lb">06 / Tracker coverage</span>
+                  <span className="p-lb">05 / Tracker coverage</span>
                   <span className="p-lb p-lb-2">{d.coverage.days_covered}/{d.coverage.days_in_period} days</span>
                 </div>
                 <div className="p-cov">
@@ -332,7 +332,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
 
             <section className="p-sec">
               <div className="p-sechead">
-                <span className="p-lb">07 / {recentTitle}</span>
+                <span className="p-lb">06 / {recentTitle}</span>
                 <span className="p-lb p-lb-2">{d.recent.length} items</span>
               </div>
               {d.recent.length === 0 ? <div className="p-empty">Nothing yet.</div> : (
@@ -354,7 +354,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
         {d && (
           <section className="p-sec p-wide">
                   <div className="p-sechead">
-                    <span className="p-lb">08 / The year</span>
+                    <span className="p-lb">07 / The year</span>
                     <span className="p-lb p-lb-2">{d.heatmap.active_days}/{d.heatmap.total_days} days</span>
                   </div>
                   <div className="p-year">
