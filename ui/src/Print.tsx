@@ -32,6 +32,17 @@ export function readTheme(): Theme {
 
 document.documentElement.dataset.theme = readTheme();
 
+/** Tells the shell which theme the page is showing, so the window chrome matches the sheet. */
+export function reportTheme(t: Theme) {
+  fetch("/api/ui-theme", {
+    method: "POST",
+    headers: { "X-Wrapped": "1", "Content-Type": "application/json" },
+    body: JSON.stringify({ theme: t }),
+  }).catch(() => { /* the shell falls back to the OS theme */ });
+}
+
+reportTheme(readTheme());
+
 /** The chosen substrate: system preference first, then the stored choice. */
 export function useTheme(): [Theme, () => void] {
   const [theme, setTheme] = useState<Theme>(readTheme);
@@ -39,6 +50,7 @@ export function useTheme(): [Theme, () => void] {
     const next: Theme = theme === "dark" ? "light" : "dark";
     setTheme(next);
     document.documentElement.dataset.theme = next;
+    reportTheme(next);
     try { localStorage.setItem(THEME_KEY, next); } catch { /* private mode */ }
   };
   return [theme, flip];

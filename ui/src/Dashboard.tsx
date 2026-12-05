@@ -1,4 +1,4 @@
-import type { Recap, Scope } from "./types";
+import type { NowWatching, Recap, Scope } from "./types";
 import { Count, MonthStepper, Paper, Wordmark, ago, dur, fmtN, hm, plural } from "./Print";
 
 type Site = { host: string; name: string; color: string; today_minutes: number; week_minutes: number; has_icon?: boolean };
@@ -35,7 +35,7 @@ function Rows({ items, fmt, limit = 6 }: { items: { name: string; value: number 
 }
 
 export default function Dashboard({
-  data, err, scope, setScope, month, setMonth, sites, go,
+  data, err, scope, setScope, month, setMonth, sites, now, go,
 }: {
   data: Recap | null;
   err: string;
@@ -44,6 +44,7 @@ export default function Dashboard({
   month: string;
   setMonth: (m: string) => void;
   sites: Site[];
+  now: NowWatching | null;
   go: (v: "stats" | "dashboard" | "wrapped" | "data") => void;
 }) {
   const d = data;
@@ -155,7 +156,9 @@ export default function Dashboard({
               </div>
               {sites.length === 0 ? (
                 <div className="p-empty">
-                  Nothing reported yet. Load the extension from the <code>extension</code> folder and the site in front of you is counted like an app.
+                  {now
+                    ? "The extension is reporting, but no site is tracked yet. Track one on the Data page and it is counted like an app."
+                    : "Nothing reported yet. Load the extension from the extension folder and the site in front of you is counted like an app."}
                 </div>
               ) : (
                 <div>
@@ -220,6 +223,12 @@ export default function Dashboard({
                 <Rows items={d.youtube.top_channels} fmt={(v) => plural(v, "video")} limit={5} />
               ) : (
                 <div className="p-empty">No watch history in this period. Import your Takeout on the Data page.</div>
+              )}
+              {now && (
+                <div className="p-note" style={{ marginTop: 12 }}>
+                  <b>Right now.</b> {now.title || now.host}
+                  <span className="p-lb p-lb-2" style={{ marginLeft: 8 }}>{now.host}</span>
+                </div>
               )}
             </section>
 

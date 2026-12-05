@@ -199,6 +199,26 @@ export default function Wrapped({
           <Rank rows={d.youtube.top_channels.map((c) => ({ name: c.name, value: c.value }))} fmt={(v) => plural(v, "video")} />
         </div>
       )}
+      {d.youtube.recent.length > 0 && (
+        <div style={{ marginTop: 18 }}>
+          <div className="p-lb" style={{ letterSpacing: "0.12em" }}>Recently watched</div>
+          <table className="p-tbl">
+            <tbody>
+              {d.youtube.recent.map((v, i) => (
+                <tr key={`${v.title}-${i}`} className="p-anim" style={{ ["--i" as string]: i }}>
+                  <td className="pos">{String(i + 1).padStart(2, "0")}</td>
+                  <td>
+                    <div className="nm" title={v.title}>
+                      {v.title}
+                      {v.channel && <span>{v.channel}</span>}
+                    </div>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 

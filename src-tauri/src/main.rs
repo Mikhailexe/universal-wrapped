@@ -108,6 +108,32 @@ fn main() {
                     .build()?;
             }
 
+            // The window chrome follows the sheet. The page reports which theme it is showing over
+            // the local channel; the shell reads it here and asks Windows for the matching title
+            // bar. This is the native title bar, not one we draw, so snap, drag, double-click to
+            // maximise and the window menu stay exactly as Windows makes them.
+            {
+                let handle = app.handle().clone();
+                std::thread::spawn(move || {
+                    let mut last: Option<&'static str> = None;
+                    loop {
+                        let want = wrapped::dashboard::ui_theme();
+                        if want != last {
+                            last = want;
+                            if let Some(w) = handle.get_webview_window("main") {
+                                let theme = match want {
+                                    Some("dark") => Some(tauri::Theme::Dark),
+                                    Some("light") => Some(tauri::Theme::Light),
+                                    _ => None,
+                                };
+                                let _ = w.set_theme(theme);
+                            }
+                        }
+                        std::thread::sleep(Duration::from_millis(700));
+                    }
+                });
+            }
+
             // Update check: once per launch, quiet. A signed build replaces this install and the
             // installer restarts the app. Anything that fails here (offline, no release yet) is
             // ignored, and the next launch tries again.

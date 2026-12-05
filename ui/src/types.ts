@@ -6,11 +6,14 @@ export interface Recap {
   screen: { seconds: number; top_apps: Item[] };
   github: { synced: boolean; commits: number; events: number; pushes: number; top_repos: Item[]; languages: Item[] };
   spotify: { ms: number; plays: number; top_artists: Item[]; top_tracks: { name: string; artist: string; value: number }[] };
-  youtube: { videos: number; top_channels: Item[] };
+  youtube: { videos: number; top_channels: Item[]; recent: { title: string; channel: string }[] };
   // Screen time against listening: the one number that needs both sources.
   cross: { tracked_secs: number; music_secs: number; share: number; plays: number };
 }
 export type Scope = "week" | "lastweek" | "month" | "year";
+
+/** What the browser extension reported last, when it is recent enough to still be true. */
+export interface NowWatching { title: string; host: string; url: string; minute: number; age_s: number }
 
 export type Period = "today" | "week" | "month" | "lastmonth" | "4weeks" | "6months" | "year" | "all";
 export type Source = "spotify" | "youtube" | "github" | "screen";

@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU8, Ordering};
 
 use crate::recap::{self, Scope};
 
@@ -22,6 +22,34 @@ pub const EXT_PORT_LAST: u16 = 8800;
 /// The port this process is actually serving on, so `/api/info` can tell the page and the user
 /// where the extension should look. Zero until a server has been handed a socket.
 static SERVING_PORT: AtomicU16 = AtomicU16::new(0);
+
+/// The theme the page is showing: 0 unknown, 1 dark, 2 light. The page reports it over the local
+/// channel it already uses, and the desktop shell reads it in this same process to colour the
+/// window chrome, so the title bar matches the sheet instead of sitting there in the OS default.
+static UI_THEME: AtomicU8 = AtomicU8::new(0);
+
+/// The theme the page last reported, if it has reported one.
+pub fn ui_theme() -> Option<&'static str> {
+    match UI_THEME.load(Ordering::Relaxed) {
+        1 => Some("dark"),
+        2 => Some("light"),
+        _ => None,
+    }
+}
+
+fn set_ui_theme(name: &str) -> bool {
+    match name {
+        "dark" => {
+            UI_THEME.store(1, Ordering::Relaxed);
+            true
+        }
+        "light" => {
+            UI_THEME.store(2, Ordering::Relaxed);
+            true
+        }
+        _ => false,
+    }
+}
 
 const PAGE: &str = include_str!("../assets/index.html");
 
@@ -63,7 +91,11 @@ pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value
         },
         "spotify": { "plays": r.sp_plays, "ms": r.sp_ms, "top_artists": pairs(&r.sp_top_artists),
             "top_tracks": r.sp_top_tracks.iter().map(|(t, a, n)| json!({"name": t, "artist": a, "value": n})).collect::<Vec<_>>() },
-        "youtube": { "videos": r.yt_videos, "top_channels": pairs(&r.yt_top_channels) },
+        "youtube": {
+            "videos": r.yt_videos,
+            "top_channels": pairs(&r.yt_top_channels),
+            "recent": r.yt_recent.iter().map(|(t, c)| json!({"title": t, "channel": c})).collect::<Vec<_>>(),
+        },
     }))
 }
 
@@ -133,6 +165,7 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
     match path {
         "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
         "/api/info" => ("200 OK", "application/json; charset=utf-8", db_info(conn).to_string()),
+        "/api/ui-theme" => ("200 OK", "application/json; charset=utf-8", json!({"theme": ui_theme().unwrap_or("unknown")}).to_string()),
         "/api/sites" => {
             // The port rides along so the page can tell a person where the extension should look.
             let mut v = crate::sites::json(conn);
@@ -362,6 +395,7 @@ fn handle(conn: &Connection, mut s: TcpStream) {
             || path0 == "/api/ext/visit"
             || path0 == "/api/sites/icon"
             || path0 == "/api/app-names"
+            || path0 == "/api/ui-theme"
             || path0 == "/api/activitywatch/import"
         {
             if len > 65536 {
@@ -413,6 +447,14 @@ fn handle(conn: &Connection, mut s: TcpStream) {
                     match crate::activitywatch::import(conn, &crate::activitywatch::base(), days) {
                         Ok(out) => out,
                         Err(e) => json!({"ok": false, "error": e}),
+                    }
+                }
+                "/api/ui-theme" => {
+                    let name = v["theme"].as_str().unwrap_or("");
+                    if set_ui_theme(name) {
+                        json!({"ok": true, "theme": name})
+                    } else {
+                        json!({"ok": false, "error": "theme must be dark or light"})
                     }
                 }
                 "/api/app-names" => match crate::appnames::set(
@@ -749,6 +791,32 @@ mod tests {
             "picked {} which is outside the range the extension probes",
             port
         );
+    }
+
+    /// The window chrome follows the sheet: the page reports its theme, the shell reads it.
+    #[test]
+    fn the_page_reports_its_theme_for_the_window_chrome() {
+        let body = "{\"theme\":\"light\"}";
+        let r = raw(&format!(
+            "POST /api/ui-theme HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Wrapped: 1\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        ));
+        assert!(r.starts_with("HTTP/1.1 200"), "{}", r);
+        assert!(r.contains("\"ok\":true"), "{}", r);
+        assert_eq!(ui_theme(), Some("light"));
+        let r = raw("GET /api/ui-theme HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        assert!(r.contains("\"theme\":\"light\""), "{}", r);
+
+        // A theme that is not one of ours is refused and changes nothing.
+        let body = "{\"theme\":\"purple\"}";
+        let r = raw(&format!(
+            "POST /api/ui-theme HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Wrapped: 1\r\nContent-Length: {}\r\n\r\n{}",
+            body.len(),
+            body
+        ));
+        assert!(r.contains("\"ok\":false"), "{}", r);
+        assert_eq!(ui_theme(), Some("light"));
     }
 
     #[test]

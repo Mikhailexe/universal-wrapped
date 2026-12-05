@@ -31,6 +31,22 @@ fn clip(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
+/// The extension sends the tab's title. On a YouTube watch page that title is
+/// "Video title - YouTube", so the site name is dropped here: the line is about the video, and the
+/// site is printed beside it anyway.
+fn display_title(host: &str, url: &str, title: &str) -> String {
+    let t = title.trim();
+    let youtube = host == "youtube.com" || host == "m.youtube.com" || host == "music.youtube.com";
+    if youtube && url.contains("/watch") {
+        for suf in [" - YouTube Music", " - YouTube", " \u{2013} YouTube", " \u{2014} YouTube"] {
+            if let Some(rest) = t.strip_suffix(suf) {
+                return clip(rest.trim(), 200);
+            }
+        }
+    }
+    clip(t, 200)
+}
+
 /// Records one report. Returns the host it was filed under, or None when the URL is not a website.
 pub fn record(conn: &Connection, url: &str, title: &str, ts: i64) -> Option<String> {
     let host = host_of(url)?;
@@ -336,8 +352,29 @@ pub fn json(conn: &Connection) -> Value {
     seen.sort_by(|a, b| b.1.cmp(&a.1));
     seen.truncate(12);
 
+    // What the extension reported last, but only while it is still true: a report older than two
+    // minutes is not "now", because the person may have closed the tab or walked away.
+    let live = conn
+        .query_row(
+            "SELECT minute, host, url, title FROM web_visits ORDER BY minute DESC LIMIT 1",
+            [],
+            |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)),
+        )
+        .ok()
+        .filter(|(minute, _, _, _)| now - *minute < 120)
+        .map(|(minute, host, url, title)| {
+            json!({
+                "host": host,
+                "url": url,
+                "title": display_title(&host, &url, &title),
+                "minute": minute,
+                "age_s": now - minute,
+            })
+        });
+
     json!({
         "sites": sites,
+        "now": live,
         "seen": seen.iter().map(|(h, n)| json!({"host": h, "week_minutes": n})).collect::<Vec<_>>(),
         "extension_reports": conn.query_row("SELECT COUNT(*) FROM web_visits", [], |r| r.get::<_, i64>(0)).unwrap_or(0),
     })
@@ -355,6 +392,29 @@ mod tests {
         assert_eq!(host_of("http://127.0.0.1:8787/"), None);
         assert_eq!(host_of("chrome://settings"), None);
         assert_eq!(host_of("about:blank"), None);
+    }
+
+    /// A fresh report is what the person has in front of them; an old one must never read as live.
+    #[test]
+    fn only_a_fresh_report_reads_as_now() {
+        let schema = "CREATE TABLE web_visits (minute INTEGER NOT NULL, host TEXT NOT NULL, url TEXT, title TEXT, PRIMARY KEY (minute, host));
+             CREATE TABLE web_sites (host TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, created_at TEXT NOT NULL);";
+        let now = chrono::Local::now().timestamp();
+
+        let fresh = Connection::open_in_memory().unwrap();
+        fresh.execute_batch(schema).unwrap();
+        record(&fresh, "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "Never Gonna Give You Up - YouTube", now).unwrap();
+        let v = json(&fresh);
+        assert_eq!(v["now"]["title"], "Never Gonna Give You Up", "{}", v);
+        assert_eq!(v["now"]["host"], "youtube.com");
+        let age = v["now"]["age_s"].as_i64().unwrap();
+        assert!((0..120).contains(&age), "fresh report reported as {}s old", age);
+
+        let stale = Connection::open_in_memory().unwrap();
+        stale.execute_batch(schema).unwrap();
+        record(&stale, "https://example.com/a", "Example", now - 300).unwrap();
+        let v = json(&stale);
+        assert!(v["now"].is_null(), "an old report read as live: {}", v);
     }
 
     #[test]

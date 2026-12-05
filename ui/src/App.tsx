@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { Recap, Scope } from "./types";
+import type { NowWatching, Recap, Scope } from "./types";
 import type { View } from "./Print";
 import Wrapped from "./Wrapped";
 import DataView from "./Data";
@@ -19,6 +19,7 @@ export default function App() {
   const [data, setData] = useState<Recap | null>(null);
   const [err, setErr] = useState("");
   const [sites, setSites] = useState<Site[]>([]);
+  const [now, setNow] = useState<NowWatching | null>(null);
   const [month, setMonth] = useState<string>(() => hashGet(/month=(\d{4}-\d{2})/) ?? thisMonth());
   const [view, setView] = useState<View>(() => {
     if (location.hash.includes("view=data")) return "data";
@@ -27,8 +28,17 @@ export default function App() {
     return "stats";
   });
 
+  // The extension's latest report is what makes the "right now" line live, so it is re-read every
+  // half minute instead of once at load.
   useEffect(() => {
-    fetch("/api/sites").then((r) => r.json()).then((d) => setSites(d.sites ?? [])).catch(() => setSites([]));
+    const load = () =>
+      fetch("/api/sites")
+        .then((r) => r.json())
+        .then((d) => { setSites(d.sites ?? []); setNow(d.now ?? null); })
+        .catch(() => {});
+    load();
+    const t = setInterval(load, 30000);
+    return () => clearInterval(t);
   }, [scope, month]);
 
   useEffect(() => {
@@ -42,5 +52,5 @@ export default function App() {
   if (view === "data") return <DataView go={setView} />;
   if (view === "stats") return <StatsView go={setView} />;
   if (view === "wrapped") return <Wrapped data={data} err={err} scope={scope} setScope={setScope} month={month} setMonth={setMonth} go={setView} />;
-  return <Dashboard data={data} err={err} scope={scope} setScope={setScope} month={month} setMonth={setMonth} sites={sites} go={setView} />;
+  return <Dashboard data={data} err={err} scope={scope} setScope={setScope} month={month} setMonth={setMonth} sites={sites} now={now} go={setView} />;
 }
