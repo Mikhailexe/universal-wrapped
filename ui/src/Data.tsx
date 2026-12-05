@@ -209,7 +209,7 @@ function MediaProbe() {
       <button className="p-btn p-btn-sm" onClick={load}>{t("data.readAgain")}</button>
       {err && <p className="p-empty">{err.indexOf("readable on Windows") >= 0 ? t("data.mediaWinOnly") : label(err)}</p>}
       {lines.map((l, i) => (
-        <p key={i} className="p-mono" style={{ margin: "5px 0 0", fontSize: 10.5, lineHeight: 1.5, overflowWrap: "anywhere" }}>{l}</p>
+        <p key={i} className="p-mono" style={{ margin: "5px 0 0", fontSize: 10.5, lineHeight: 1.5, overflowWrap: "anywhere" }}>{label(l)}</p>
       ))}
     </div>
   );
