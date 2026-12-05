@@ -104,7 +104,7 @@ function ActivityWatch({ onDone }: { onDone: () => void }) {
       </div>
       {st && !st.connected && (
         <div className="note">
-          {st.error ? `${st.error}. ` : t("data.awNothingOnPort")}
+          {st.error ? `${label(st.error)}. ` : t("data.awNothingOnPort")}
           {t("data.awExplain")}
         </div>
       )}
@@ -434,7 +434,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
               <div className="p-kv">
                 <span className="k">{t("data.mode")}</span>
                 <i className="lead" />
-                <span className="v p-num" style={{ fontSize: 14 }}>{gh ? gh.mode : "-"}</span>
+                <span className="v p-num" style={{ fontSize: 14 }}>{gh ? label(gh.mode) : "-"}</span>
               </div>
               <div className="note">{tf("data.refreshEvery", { n: gh?.refresh_minutes ?? 15 })}</div>
             </div>

@@ -756,6 +756,8 @@ const AR_LABELS: Record<string, string> = {
   "site names": "أسماء المواقع", "playback position": "مكان التشغيل", "video quality": "جودة الفيديو",
   "Source: the Windows media session, for any player or site that is neither Spotify nor YouTube. Under 30 seconds is a skip.":
     "المصدر: الـmedia session بتاعة ويندوز، لأي مشغل أو موقع مش سبوتيفاي ولا يوتيوب. أقل من 30 ثانية بيتحسب سكيب.",
+  "not set up": "لسه مش متظبط", "public": "عام", "token": "توكن",
+  "ActivityWatch is not answering on this PC": "ActivityWatch مش بيرد على الجهاز ده",
   samples: "عينات", "github commits": "كوميتات GitHub", "spotify plays": "تشغيلات Spotify",
   "youtube watches": "مشاهدات YouTube", "other media": "ميديا تانية", "web visits": "زيارات مواقع",
   "The media session is only readable on Windows.": "جلسة الميديا بتتقري على ويندوز بس.",
