@@ -13,6 +13,7 @@ pub mod nowplaying;
 pub mod recap;
 pub mod report;
 pub mod secrets;
+pub mod settings;
 pub mod sites;
 pub mod spotify;
 pub mod stats;

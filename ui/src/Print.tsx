@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import TrackerPill from "./Tracker";
 import "./fonts/fonts.css";
 import "./print.css";
+import { getSetting, setSetting } from "./settings";
 
 /** The print layer's shared furniture: one substrate, one top bar, one wordmark.
  *
@@ -23,6 +24,8 @@ export const reducedMotion = () =>
 export function readTheme(): Theme {
   const forced = hashGet(/theme=(dark|light)/);
   if (forced === "dark" || forced === "light") return forced;
+  const kept = getSetting("ui.theme", "");
+  if (kept === "dark" || kept === "light") return kept;
   try {
     const saved = localStorage.getItem(THEME_KEY);
     if (saved === "dark" || saved === "light") return saved;
@@ -30,7 +33,16 @@ export function readTheme(): Theme {
   return typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
 }
 
-document.documentElement.dataset.theme = readTheme();
+/** Puts the substrate on <html> and tells the shell, so the window chrome follows the sheet.
+ *  Runs once at import for the first frame, and again once the stored preferences are in. */
+export function applyTheme(): Theme {
+  const t = readTheme();
+  document.documentElement.dataset.theme = t;
+  reportTheme(t);
+  return t;
+}
+
+applyTheme();
 
 /** Tells the shell which theme the page is showing, so the window chrome matches the sheet. */
 export function reportTheme(t: Theme) {
@@ -41,8 +53,6 @@ export function reportTheme(t: Theme) {
   }).catch(() => { /* the shell falls back to the OS theme */ });
 }
 
-reportTheme(readTheme());
-
 /** The chosen substrate: system preference first, then the stored choice. */
 export function useTheme(): [Theme, () => void] {
   const [theme, setTheme] = useState<Theme>(readTheme);
@@ -51,6 +61,7 @@ export function useTheme(): [Theme, () => void] {
     setTheme(next);
     document.documentElement.dataset.theme = next;
     reportTheme(next);
+    setSetting("ui.theme", next);
     try { localStorage.setItem(THEME_KEY, next); } catch { /* private mode */ }
   };
   return [theme, flip];

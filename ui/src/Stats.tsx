@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Period, RankRow, Source, Stats, Tab } from "./types";
 import { Paper, STATIC, Wordmark } from "./Print";
+import { getSetting, setSetting } from "./settings";
 
 const PERIODS: [Period, string][] = [
   ["today", "Today"], ["week", "This week"], ["month", "This month"], ["lastmonth", "Last month"],
@@ -86,12 +87,24 @@ function DotRing({ pct, value, sub, label }: { pct: number; value: string; sub?:
 }
 
 export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wrapped" | "data") => void }) {
-  const [source, setSource] = useState<Source>(() => (hashGet(/source=(spotify|youtube|github|screen)/) as Source) || "spotify");
-  const [period, setPeriod] = useState<Period>(() => (hashGet(/period=(\w+)/) as Period) || "week");
+  const [source, setSourceOnly] = useState<Source>(
+    () => (hashGet(/source=(spotify|youtube|github|screen)/) as Source) || (getSetting("ui.stats.source", "spotify") as Source)
+  );
+  const [period, setPeriodOnly] = useState<Period>(
+    () => (hashGet(/period=(\w+)/) as Period) || (getSetting("ui.stats.period", "week") as Period)
+  );
   const [d, setD] = useState<Stats | null>(null);
   const [err, setErr] = useState("");
-  const [tabIdx, setTabIdx] = useState(() => Number(hashGet(/tab=(\d)/) ?? 0));
-  const [rankBy, setRankBy] = useState<"count" | "weight">("count");
+  const [tabIdx, setTabIdxOnly] = useState(() => Number(hashGet(/tab=(\d)/) ?? getSetting("ui.stats.tab", "0")));
+  const [rankBy, setRankByOnly] = useState<"count" | "weight">(
+    () => (getSetting("ui.stats.rank", "count") === "weight" ? "weight" : "count")
+  );
+
+  /* Kept in the database, so the same tab is open tomorrow and the CLI agrees with the page. */
+  const setSource = (s: Source) => { setSourceOnly(s); setSetting("ui.stats.source", s); };
+  const setPeriod = (p: Period) => { setPeriodOnly(p); setSetting("ui.stats.period", p); };
+  const setTabIdx = (i: number) => { setTabIdxOnly(i); setSetting("ui.stats.tab", String(i)); };
+  const setRankBy = (r: "count" | "weight") => { setRankByOnly(r); setSetting("ui.stats.rank", r); };
 
   useEffect(() => {
     setErr("");

@@ -5,6 +5,7 @@ import Wrapped from "./Wrapped";
 import DataView from "./Data";
 import Dashboard from "./Dashboard";
 import StatsView from "./Stats";
+import { getSetting, setSetting } from "./settings";
 
 type Site = { host: string; name: string; color: string; today_minutes: number; week_minutes: number; has_icon?: boolean };
 
@@ -15,18 +16,30 @@ const thisMonth = () => {
 };
 
 export default function App() {
-  const [scope, setScope] = useState<Scope>(() => (hashGet(/scope=(week|lastweek|month|year)/) as Scope) || "week");
+  const [scope, setScope] = useState<Scope>(
+    () => (hashGet(/scope=(week|lastweek|month|year)/) as Scope) || (getSetting("ui.scope", "week") as Scope)
+  );
   const [data, setData] = useState<Recap | null>(null);
   const [err, setErr] = useState("");
   const [sites, setSites] = useState<Site[]>([]);
   const [now, setNow] = useState<NowWatching | null>(null);
-  const [month, setMonth] = useState<string>(() => hashGet(/month=(\d{4}-\d{2})/) ?? thisMonth());
+  const [month, setMonth] = useState<string>(
+    () => hashGet(/month=(\d{4}-\d{2})/) ?? (getSetting("ui.month", "") || thisMonth())
+  );
   const [view, setView] = useState<View>(() => {
     if (location.hash.includes("view=data")) return "data";
     if (location.hash.includes("view=dashboard")) return "dashboard";
     if (location.hash.includes("view=wrapped") || /slide=/.test(location.hash)) return "wrapped";
+    if (location.hash.includes("view=stats")) return "stats";
+    const kept = getSetting("ui.view", "");
+    if (kept === "stats" || kept === "dashboard" || kept === "wrapped" || kept === "data") return kept;
     return "stats";
   });
+
+  /* Every choice he makes is written back, so reopening the app lands where he left it. */
+  const keepScope = (s: Scope) => { setScope(s); setSetting("ui.scope", s); };
+  const keepMonth = (m: string) => { setMonth(m); setSetting("ui.month", m); };
+  const keepView = (v: View) => { setView(v); setSetting("ui.view", v); };
 
   // The extension's latest report is what makes the "right now" line live, so it is re-read every
   // half minute instead of once at load.
@@ -49,8 +62,8 @@ export default function App() {
       .catch((e: Error) => setErr(`Could not load: ${e.message}`));
   }, [scope, month]);
 
-  if (view === "data") return <DataView go={setView} />;
-  if (view === "stats") return <StatsView go={setView} />;
-  if (view === "wrapped") return <Wrapped data={data} err={err} scope={scope} setScope={setScope} month={month} setMonth={setMonth} go={setView} />;
-  return <Dashboard data={data} err={err} scope={scope} setScope={setScope} month={month} setMonth={setMonth} sites={sites} now={now} go={setView} />;
+  if (view === "data") return <DataView go={keepView} />;
+  if (view === "stats") return <StatsView go={keepView} />;
+  if (view === "wrapped") return <Wrapped data={data} err={err} scope={scope} setScope={keepScope} month={month} setMonth={keepMonth} go={keepView} />;
+  return <Dashboard data={data} err={err} scope={scope} setScope={keepScope} month={month} setMonth={keepMonth} sites={sites} now={now} go={keepView} />;
 }

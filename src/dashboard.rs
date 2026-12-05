@@ -166,6 +166,11 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
         "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
         "/api/info" => ("200 OK", "application/json; charset=utf-8", db_info(conn).to_string()),
         "/api/ui-theme" => ("200 OK", "application/json; charset=utf-8", json!({"theme": ui_theme().unwrap_or("unknown")}).to_string()),
+        "/api/settings" => (
+            "200 OK",
+            "application/json; charset=utf-8",
+            json!({"settings": crate::settings::all(conn)}).to_string(),
+        ),
         "/api/sites" => {
             // The port rides along so the page can tell a person where the extension should look.
             let mut v = crate::sites::json(conn);
@@ -396,6 +401,7 @@ fn handle(conn: &Connection, mut s: TcpStream) {
             || path0 == "/api/sites/icon"
             || path0 == "/api/app-names"
             || path0 == "/api/ui-theme"
+            || path0 == "/api/settings"
             || path0 == "/api/activitywatch/import"
         {
             if len > 65536 {
@@ -452,9 +458,24 @@ fn handle(conn: &Connection, mut s: TcpStream) {
                 "/api/ui-theme" => {
                     let name = v["theme"].as_str().unwrap_or("");
                     if set_ui_theme(name) {
+                        let _ = crate::settings::set(conn, "ui.theme", name);
                         json!({"ok": true, "theme": name})
                     } else {
                         json!({"ok": false, "error": "theme must be dark or light"})
+                    }
+                }
+                "/api/settings" => {
+                    let key = v["key"].as_str().unwrap_or("");
+                    let value = v["value"].as_str().unwrap_or("");
+                    if !crate::settings::is_ui_key(key) {
+                        json!({"ok": false, "error": "That is not a preference this page may set."})
+                    } else if value.len() > 512 {
+                        json!({"ok": false, "error": "That value is too long to keep."})
+                    } else {
+                        match crate::settings::set(conn, key, value) {
+                            Ok(()) => json!({"ok": true}),
+                            Err(e) => json!({"ok": false, "error": e.to_string()}),
+                        }
                     }
                 }
                 "/api/app-names" => match crate::appnames::set(

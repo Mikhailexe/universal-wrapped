@@ -1,3 +1,13 @@
+/* The page belongs to this layer alone: no browser margin, no substrate underneath it.
+   Border-box everywhere is what the old base layer provided; without it a bordered box grows by
+   its padding and the same note wraps at a different word. */
+html, body { margin: 0; padding: 0; }
+*, *::before, *::after { box-sizing: border-box; }
+#root { min-height: 100vh; }
+body { font: 400 15px/1.5 "Space Grotesk", system-ui, -apple-system, sans-serif; -webkit-font-smoothing: antialiased; }
+/* A path or an id in a narrow column breaks instead of running out of the box. */
+code { overflow-wrap: anywhere; }
+
 /* Print layer: the data is printed, not illuminated.
 
    One design, two substrates. Paper and ink swap; the halftone, the hairlines,
