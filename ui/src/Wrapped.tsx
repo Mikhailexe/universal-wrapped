@@ -292,6 +292,7 @@ export default function Wrapped({ data, err, scope, setScope, tabs, onDashboard,
       <div className="w-zone w-left" onClick={() => go(-1)} />
       <div className="w-zone w-right" onClick={() => go(1)} />
       <div className="w-slide" key={`${scope}-${slide.key}`} style={{ ["--dir" as string]: dir }}>{slide.body}</div>
+      <div className="w-foot">{data.label} · measured, not estimated</div>
       <div className="w-count">{i + 1} / {slides.length}</div>
     </div>
   );

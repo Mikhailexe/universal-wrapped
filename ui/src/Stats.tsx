@@ -8,6 +8,7 @@ const PERIODS: [Period, string][] = [
   ["4weeks", "Last 4 weeks"], ["6months", "Last 6 months"], ["year", "This year"], ["all", "All time"],
 ];
 const SOURCES: [Source, string][] = [["spotify", "Spotify"], ["youtube", "YouTube"], ["github", "GitHub"], ["screen", "Screen time"]];
+const ABBR: Record<Source, string> = { spotify: "SPO", youtube: "YT", github: "GH", screen: "SCR" };
 const TITLES: Record<Source, string> = { spotify: "Listening Stats", youtube: "Watch Stats", github: "Contribution Stats", screen: "Screen Time Stats" };
 const THEMES: Record<Source, string> = { spotify: "th-spotify", youtube: "th-youtube", github: "th-github", screen: "th-screen" };
 const SRC_NAME: Record<Source, string> = { spotify: "Spotify", youtube: "YouTube", github: "GitHub", screen: "screen time" };
@@ -20,6 +21,7 @@ function dur(ms: number): { big: string; small: string } {
 }
 const durText = (ms: number) => { const d = dur(ms); return `${d.big}${d.small}`; };
 const hourLabel = (h: number) => (h === 0 ? "12 am" : h < 12 ? `${h} am` : h === 12 ? "12 pm" : `${h - 12} pm`);
+const hourMono = (h: number) => `${String(h).padStart(2, "0")}:00`;
 const bytes = (b: number) => (b >= 1e6 ? `${(b / 1e6).toFixed(1)} MB` : b >= 1e3 ? `${(b / 1e3).toFixed(1)} KB` : `${b} B`);
 function fmtWeight(kind: Tab["weight_kind"], v: number): string {
   if (kind === "ms") return durText(v);
@@ -63,44 +65,91 @@ function Kpi({ label, value, kind, note, idx }: Stats["kpis"][number] & { idx: n
   if (value !== null) {
     if (kind === "ms") { const d = dur(value); big = <Count to={Number(d.big)} />; small = d.small; }
     else if (kind === "hour") big = hourLabel(value);
-    else { big = <Count to={value} />; small = kind === "days" ? " days" : ""; }
+    else { big = <Count to={value} />; small = kind === "days" ? "d" : ""; }
   }
   return (
-    <div className="s-kpi glass" style={{ ["--i" as string]: idx }}>
-      <div className="s-kl">{label}</div>
-      <div className="s-kb">{big}<span>{small}</span></div>
-      <div className="s-kn">{note ?? "\u00a0"}</div>
+    <div className="g-panel g-kpi" style={{ ["--i" as string]: idx }}>
+      <span className="g-kpi-lb">{label}</span>
+      <div className="g-kpi-val g-num g-glow">{big}<span>{small}</span></div>
+      <div className="g-kpi-note">{note ?? "\u00a0"}</div>
     </div>
   );
 }
 
-function Bars({ values, labels, accent, fmt }: { values: number[]; labels: string[]; accent: number | null; fmt: (v: number) => string }) {
-  const max = Math.max(...values, 1);
+/** A ring gauge. `pct` is 0..1 and always has a real denominator. */
+function Ring({ pct, value, sub, label, warn }: { pct: number; value: string; sub?: string; label: string; warn?: boolean }) {
+  const r = 26, c = 2 * Math.PI * r;
+  const off = c * (1 - Math.max(0, Math.min(1, pct)));
   return (
-    <div className="s-bars">
-      {values.map((v, i) => (
-        <div key={i} className="s-barcol" title={`${labels[i]}: ${fmt(v)}`}>
-          <i className={i === accent ? "hot" : ""} style={{ ["--i" as string]: i, height: `${Math.max(v > 0 ? 4 : 1, (100 * v) / max)}%` }} />
+    <div className={`g-ring${warn ? " warn" : ""}`}>
+      <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
+        <circle className="g-ring-track" cx="32" cy="32" r={r} />
+        <circle className="g-ring-val" cx="32" cy="32" r={r} strokeDasharray={c} strokeDashoffset={off} transform="rotate(-90 32 32)" />
+      </svg>
+      <div className="g-ring-txt"><b>{value}</b>{sub && <span>{sub}</span>}</div>
+      <div className="g-ring-lb">{label}</div>
+    </div>
+  );
+}
+
+/** 24-hour spark line with the peak hour marked by a floating readout chip. */
+function Spark({ values, fmt, peak }: { values: number[]; fmt: (v: number) => string; peak: number | null }) {
+  const w = 320, h = 92, pad = 8;
+  const max = Math.max(...values, 1);
+  const x = (i: number) => (values.length > 1 ? (i / (values.length - 1)) * w : 0);
+  const y = (v: number) => h - pad - (v / max) * (h - pad * 2);
+  const line = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(" ");
+  const area = `${line} L${w} ${h} L0 ${h} Z`;
+  const px = peak === null ? 0 : x(peak);
+  const py = peak === null ? 0 : y(values[peak] ?? 0);
+  return (
+    <div className="g-sparkwrap">
+      {peak !== null && (
+        <div className="g-tip" style={{ left: `${Math.min(88, Math.max(12, (px / w) * 100))}%`, top: `${Math.min(88, Math.max(22, (py / h) * 100 - 4))}%` }}>
+          <i />
+          {hourMono(peak)} · {fmt(values[peak])}
         </div>
-      ))}
+      )}
+      <svg className="g-spark" viewBox={`0 0 ${w} ${h}`} preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="sparkfill" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="var(--g-accent)" stopOpacity="0.34" />
+            <stop offset="100%" stopColor="var(--g-accent)" stopOpacity="0" />
+          </linearGradient>
+        </defs>
+        <path d={area} fill="url(#sparkfill)" />
+        <path className="g-spark-glow" d={line} />
+        <path className="g-spark-line" d={line} />
+        {peak !== null && (
+          <>
+            <circle className="g-spark-dot-halo" cx={px} cy={py} r="7" />
+            <circle className="g-spark-dot" cx={px} cy={py} r="2.6" />
+          </>
+        )}
+      </svg>
+      <div className="g-axis"><span>00</span><span>06</span><span>12</span><span>18</span><span>23</span></div>
     </div>
   );
 }
 
 function Heat({ days, fmt }: { days: { date: string; v: number }[]; fmt: (v: number) => string }) {
   const max = Math.max(...days.map((x) => x.v), 1);
-  const cols: typeof days[] = [];
-  for (let i = 0; i < days.length; i += 7) cols.push(days.slice(i, i + 7));
   return (
-    <div className="s-heat">
-      {cols.map((c, ci) => (
-        <div key={ci} style={{ ["--c" as string]: ci }}>
-          {c.map((x) => {
-            const lvl = x.v === 0 ? 0 : Math.min(4, 1 + Math.floor((3.999 * x.v) / max));
-            return <i key={x.date} className={`l${lvl}`} title={`${x.date}: ${x.v ? fmt(x.v) : "nothing"}`} />;
-          })}
-        </div>
-      ))}
+    <div className="g-heat">
+      {days.map((x) => {
+        const lvl = x.v === 0 ? 0 : Math.min(4, 1 + Math.floor((3.999 * x.v) / max));
+        return <i key={x.date} className={`l${lvl}`} title={`${x.date}: ${x.v ? fmt(x.v) : "nothing"}`} />;
+      })}
+    </div>
+  );
+}
+
+function Cell({ label, value, sub, tone, mono }: { label: string; value: string; sub?: string; tone?: "ok" | "warn" | "bad"; mono?: boolean }) {
+  return (
+    <div className={`g-status-cell${tone && tone !== "ok" ? ` ${tone}` : ""}`}>
+      <span className="g-status-lb"><i />{label}</span>
+      <span className={`g-status-v${mono ? " mono" : ""}`} title={value}>{value}</span>
+      {sub && <span className="g-status-sub" title={sub}>{sub}</span>}
     </div>
   );
 }
@@ -127,171 +176,240 @@ export default function StatsView({ onWrapped, onDashboard, onData }: { onWrappe
   const by: "count" | "weight" = !tab ? "count" : tab.count_label === null ? "weight" : tab.weight_kind === null ? "count" : rankBy;
   const rows: RankRow[] = tab ? [...tab.rows].sort((a, b) => b[by] - a[by] || b.count - a.count || b.weight - a.weight).slice(0, 10) : [];
   const top = rows.length ? rows[0][by] || 1 : 1;
+  const rowSum = rows.reduce((n, r) => n + (r[by] || 0), 0);
   const wd = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const peak = d && d.by_hour.some((v) => v > 0) ? d.by_hour.indexOf(Math.max(...d.by_hour)) : null;
+  const wdPeak = d && d.by_weekday.some((v) => v > 0) ? d.by_weekday.indexOf(Math.max(...d.by_weekday)) : null;
   const o = d?.other;
   const vk = d?.value_kind ?? "count";
   const valueNoun = vk === "count" ? (source === "github" ? "commits" : "videos") : "time";
+  const otherMax = o ? Math.max(o.spotify_ms / 60000, o.youtube_videos, o.github_commits, o.screen_secs / 60, 1) : 1;
+  const railBar: Record<Source, number> = o
+    ? {
+        spotify: (o.spotify_ms / 60000) / otherMax,
+        youtube: o.youtube_videos / otherMax,
+        github: o.github_commits / otherMax,
+        screen: (o.screen_secs / 60) / otherMax,
+      }
+    : { spotify: 0, youtube: 0, github: 0, screen: 0 };
+  const topShare = rowSum > 0 ? (rows[0]?.[by] ?? 0) / rowSum : 0;
 
   return (
-    <div className={`s-page ${THEMES[source]}${STATIC ? " s-static" : ""}`}>
-      <header className="glass s-head">
-        <h1>{TITLES[source]}</h1>
-        <div className="s-sources">
+    <div className={`g-app ${THEMES[source]}${STATIC ? " g-static" : ""}`}>
+      <aside className="g-rail">
+        <div className="g-logo">UW</div>
+        <nav className="g-src">
           {SOURCES.map(([s, l]) => (
-            <button key={s} className={s === source ? "on" : ""} onClick={() => { setSource(s); setTabIdx(0); setRankBy("count"); }}>{l}</button>
+            <button
+              key={s}
+              className={s === source ? "on" : ""}
+              onClick={() => { setSource(s); setTabIdx(0); setRankBy("count"); }}
+              title={l}
+            >
+              <span className="g-abbr">{ABBR[s]}</span>
+              <span className="g-src-bar"><i style={{ width: `${Math.max(6, Math.round((railBar[s] || 0) * 100))}%` }} /></span>
+            </button>
           ))}
+        </nav>
+        <div className="g-rail-foot">
+          <button onClick={onWrapped}>Wrap</button>
+          <button onClick={onDashboard}>Dash</button>
+          <button onClick={onData}>Data</button>
         </div>
-        <div className="s-nav">
-          <TrackerPill />
-          <button onClick={onWrapped}>Wrapped</button>
-          <button onClick={onDashboard}>Dashboard</button>
-          <button onClick={onData}>Add data</button>
-        </div>
-        <div className="s-periods">
-          {PERIODS.map(([p, l]) => (
-            <button key={p} className={p === period ? "on" : ""} onClick={() => setPeriod(p)}>{l}</button>
-          ))}
-        </div>
-      </header>
-      {err && <div className="s-err">{err}</div>}
-      {d && tab && (
-        <div key={source} className="s-body">
-          <section className="s-kpis">
-            {d.kpis.map((k, ki) => <Kpi key={`${source}-${period}-${k.label}`} idx={ki} {...k} label={k.label === "Listening time" || k.label === "Screen time" ? `${k.label} · ${d.label}` : k.label} />)}
-          </section>
+      </aside>
 
-          {d.state !== "ok" && (
-            <section className="glass s-banner">
-              <b>{d.state === "nothing_imported" ? "Nothing imported yet" : "No data in this period"}</b>
-              <span>
-                {d.state === "nothing_imported"
-                  ? `Nothing has been imported for ${SRC_NAME[d.source]} yet, so every number here is unknown. Unknown is not zero, so none of them is shown as one.`
-                  : `Your ${SRC_NAME[d.source]} data covers ${day(d.range.first)} to ${day(d.range.last)}. This period falls outside that range, which is not the same as no activity.`}
-              </span>
+      <main className="g-main">
+        <header className="g-bar">
+          <h1>{TITLES[source]}</h1>
+          <span className="g-sub">{d ? d.label : "loading"}</span>
+          <div className="g-chips">
+            {PERIODS.map(([p, l]) => (
+              <button key={p} className={`g-chip${p === period ? " on" : ""}`} onClick={() => setPeriod(p)}>{l}</button>
+            ))}
+          </div>
+          <div className="g-bar-right"><TrackerPill /></div>
+        </header>
+
+        {err && <div className="g-panel g-err">{err}</div>}
+
+        {d && tab && (
+          <>
+            <section className="g-kpis">
+              {d.kpis.map((k, ki) => (
+                <Kpi
+                  key={`${source}-${period}-${k.label}`}
+                  idx={ki}
+                  {...k}
+                  label={k.label === "Listening time" || k.label === "Screen time" ? `${k.label}` : k.label}
+                />
+              ))}
             </section>
-          )}
 
-          {d.coverage && (
-            <section className="glass s-banner s-cov">
-              <b>Tracker coverage</b>
-              <span>
-                Recorded something in {fmtN(d.coverage.minutes_covered)} minutes on {d.coverage.days_covered} of {d.coverage.days_in_period} days in this period: {d.coverage.pct}% of the time that has passed. Tracking started on {day(d.coverage.since)}. Time the tracker was off is missing, not zero.
-              </span>
-              <div className="s-covbar">
-                {d.coverage.days.map((x) => (
-                  <i
-                    key={x.date}
-                    className={x.minutes > 0 ? "on" : ""}
-                    title={`${x.date}: ${x.minutes} min recorded`}
-                    style={{ height: `${x.minutes > 0 ? Math.max(10, Math.min(100, (x.minutes / 1440) * 100)) : 5}%` }}
-                  />
-                ))}
-              </div>
-              <span className="s-covnote">{d.coverage.truncated ? "Showing the newest 90 days of this period. " : ""}Each bar is one day; the taller it is, the more of that day the tracker saw.</span>
-            </section>
-          )}
+            {d.state !== "ok" && (
+              <section className="g-panel g-banner">
+                <b>{d.state === "nothing_imported" ? "Nothing imported yet" : "No data in this period"}</b>
+                <span>
+                  {d.state === "nothing_imported"
+                    ? `Nothing has been imported for ${SRC_NAME[d.source]} yet, so every number here is unknown. Unknown is not zero, so none of them is shown as one.`
+                    : `Your ${SRC_NAME[d.source]} data covers ${day(d.range.first)} to ${day(d.range.last)}. This period falls outside that range, which is not the same as no activity.`}
+                </span>
+              </section>
+            )}
 
-          <div className="s-grid">
-            <section className="glass s-table">
-              <div className="s-tabs">
-                <div>
-                  {d.tabs.map((x, i) => (
-                    <button key={x.id} className={i === tabIdx ? "on" : ""} onClick={() => { setTabIdx(i); setRankBy("count"); }}>{x.label}</button>
+            {d.coverage && (
+              <section className="g-panel g-banner">
+                <b>Tracker coverage</b>
+                <span>
+                  Recorded something in {fmtN(d.coverage.minutes_covered)} minutes on {d.coverage.days_covered} of {d.coverage.days_in_period} days in this period: {d.coverage.pct}% of the time that has passed. Tracking started on {day(d.coverage.since)}. Time the tracker was off is missing, not zero.
+                </span>
+                <div className="g-covbar">
+                  {d.coverage.days.map((x) => (
+                    <i
+                      key={x.date}
+                      className={x.minutes > 0 ? "on" : ""}
+                      title={`${x.date}: ${x.minutes} min recorded`}
+                      style={{ height: `${x.minutes > 0 ? Math.max(10, Math.min(100, (x.minutes / 1440) * 100)) : 5}%` }}
+                    />
                   ))}
                 </div>
-                {both && (
-                  <div className="s-rankby">
-                    Rank by
-                    <button className={rankBy === "count" ? "on" : ""} onClick={() => setRankBy("count")}>{tab.count_label}</button>
-                    <button className={rankBy === "weight" ? "on" : ""} onClick={() => setRankBy("weight")}>{vk === "count" ? "Size" : "Time"}</button>
-                  </div>
-                )}
-              </div>
-              {rows.length === 0 ? (
-                <div className="s-empty">No {source === "screen" ? "tracker samples" : source === "github" ? "commits" : source === "youtube" ? "watch history" : "plays"} in this period.{" "}
-                  <div className="s-dbinfo">
-                    Database in use: <code>{d.db.path || "unknown"}</code>, {fmtN(d.db.total_rows)} {source === "screen" ? "samples" : source === "github" ? "commits" : source === "youtube" ? "videos" : "plays"} in total.
-                    {d.db.total_rows === 0 && " This file has no data for this source. If you expected data, you are probably looking at a different wrapped.db than the one you imported into. Set the right one once in PowerShell: setx WRAPPED_DB \"C:\\full\\path\\wrapped.db\" then reopen the app."}
-                  </div>
-                  {source === "spotify" && <>Import your export: <code>wrapped spotify import PATH</code></>}
-                  {source === "youtube" && <>Import your Takeout: <code>wrapped youtube import PATH</code></>}
-                  {source === "github" && <>Sync: <code>wrapped github sync --user NAME</code></>}
-                  {source === "screen" && <>Run <code>wrapped track</code> and let it collect.</>}
-                </div>
-              ) : (
-                <table>
-                  <thead>
-                    <tr><th>#</th><th>{tab.col}</th>
-                      {tab.count_label && <th className="r">{tab.count_label}</th>}
-                      {tab.weight_kind && <th className="r">{tab.weight_kind === "bytes" ? "Size" : "Time"}</th>}
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {rows.map((r, i) => (
-                      <tr key={r.name + r.sub} style={{ ["--i" as string]: i }}>
-                        <td className="pos">{i + 1}</td>
-                        <td>
-                          <div className="nm">{r.name}</div>
-                          {r.sub && <div className="sb">{r.sub}</div>}
-                          <div className="rb"><i style={{ width: `${Math.max(3, (100 * r[by]) / top)}%` }} /></div>
-                        </td>
-                        {tab.count_label && <td className="r">{fmtN(r.count)}</td>}
-                        {tab.weight_kind && <td className="r">{fmtWeight(tab.weight_kind, r.weight)}</td>}
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              )}
-              <div className="s-foot">{tab.note ?? `Top ${rows.length}, ranked by ${by === "count" ? (tab.count_label ?? "").toLowerCase() : vk === "count" ? "size" : "time"}`}</div>
-            </section>
-
-            <aside className="s-side">
-              <section className="glass s-panel">
-                <h3>By hour <span>busiest at {peak === null ? "-" : hourLabel(peak)}</span></h3>
-                <Bars values={d.by_hour} labels={d.by_hour.map((_, h) => hourLabel(h))} accent={peak} fmt={(v) => fmtValue(vk, v)} />
-                <div className="s-axis"><span>12 am</span><span>12 pm</span><span>11 pm</span></div>
+                <span className="g-status-sub">
+                  {d.coverage.truncated ? "Showing the newest 90 days of this period. " : ""}Each bar is one day; the taller it is, the more of that day the tracker saw.
+                </span>
               </section>
-              <section className="glass s-panel">
-                <h3>By weekday <span>{valueNoun}</span></h3>
-                <Bars values={d.by_weekday} labels={wd} accent={d.by_weekday.some((v) => v > 0) ? d.by_weekday.indexOf(Math.max(...d.by_weekday)) : null} fmt={(v) => fmtValue(vk, v)} />
-                <div className="s-axis wk">{wd.map((w) => <span key={w}>{w}</span>)}</div>
-              </section>
-              <section className="glass s-panel">
-                <h3>Last 26 weeks</h3>
-                <Heat days={d.heatmap.days} fmt={(v) => fmtValue(vk, v)} />
-                <div className="s-foot">{d.heatmap.active_days} of {d.heatmap.total_days} days with activity</div>
-              </section>
-            </aside>
-          </div>
-
-          <section className="glass s-recent">
-            <h3>{source === "spotify" ? "Recently played" : source === "youtube" ? "Recently watched" : source === "github" ? "Latest commits" : "Recent apps"}</h3>
-            {d.recent.length === 0 ? <div className="s-empty">Nothing yet</div> : (
-              <div className="s-rail">
-                {d.recent.map((r, i) => (
-                  <div key={i} className="s-rc" style={{ ["--i" as string]: i }}><b title={r.title}>{r.title}</b><span>{r.sub || "\u00a0"}</span><em>{ago(r.ts)}</em></div>
-                ))}
-              </div>
             )}
-          </section>
 
-          {o && (
-            <section className="glass s-other">
-              <h3>The same period elsewhere · {d.label}</h3>
-              <div>
-                {source !== "spotify" && <span>Spotify <b>{o.spotify_ms > 0 ? durText(o.spotify_ms) : "no data"}</b></span>}
-                {source !== "youtube" && <span>YouTube <b>{o.youtube_videos > 0 ? `${o.youtube_videos} videos` : "no data"}</b></span>}
-                {source !== "github" && <span>GitHub <b>{o.github_commits > 0 ? `${o.github_commits} commits` : "no data"}</b></span>}
-                {source !== "screen" && <span>Screen time <b>{o.screen_secs > 0 ? durText(o.screen_secs * 1000) : "no data"}</b></span>}
+            <div className="g-cols">
+              <div className="g-side">
+              <section className="g-panel">
+                <div className="g-head">
+                  <h3>{tab.label}</h3>
+                  <span>{d.label}</span>
+                </div>
+                <div className="g-tabs">
+                  {d.tabs.map((x, i) => (
+                    <button key={x.id} className={`g-chip${i === tabIdx ? " on" : ""}`} onClick={() => { setTabIdx(i); setRankBy("count"); }}>{x.label}</button>
+                  ))}
+                  <span className="g-spacer" />
+                  {both && (
+                    <>
+                      <span className="g-lb" style={{ marginRight: 4 }}>rank by</span>
+                      <button className={`g-chip${rankBy === "count" ? " on" : ""}`} onClick={() => setRankBy("count")}>{tab.count_label}</button>
+                      <button className={`g-chip${rankBy === "weight" ? " on" : ""}`} onClick={() => setRankBy("weight")}>{vk === "count" ? "size" : "time"}</button>
+                    </>
+                  )}
+                </div>
+                {rows.length === 0 ? (
+                  <div className="g-empty">
+                    No {source === "screen" ? "tracker samples" : source === "github" ? "commits" : source === "youtube" ? "watch history" : "plays"} in this period.
+                    <div className="g-status-sub" style={{ marginTop: 8, whiteSpace: "normal" }}>
+                      Database in use: <code>{d.db.path || "unknown"}</code>, {fmtN(d.db.total_rows)} {source === "screen" ? "samples" : source === "github" ? "commits" : source === "youtube" ? "videos" : "plays"} in total.
+                      {d.db.total_rows === 0 && " This file has no data for this source. If you expected data, you are probably looking at a different wrapped.db than the one you imported into. Set the right one once in PowerShell: setx WRAPPED_DB \"C:\\\\full\\\\path\\\\wrapped.db\" then reopen the app."}
+                    </div>
+                    {source === "spotify" && <div style={{ marginTop: 8 }}>Import your export: <code>wrapped spotify import PATH</code></div>}
+                    {source === "youtube" && <div style={{ marginTop: 8 }}>Import your Takeout: <code>wrapped youtube import PATH</code></div>}
+                    {source === "github" && <div style={{ marginTop: 8 }}>Sync: <code>wrapped github sync --user NAME</code></div>}
+                    {source === "screen" && <div style={{ marginTop: 8 }}>Run <code>wrapped track</code> and let it collect.</div>}
+                  </div>
+                ) : (
+                  <table className="g-tbl">
+                    <thead>
+                      <tr>
+                        <th>#</th>
+                        <th>{tab.col}</th>
+                        {tab.count_label && <th className="r">{tab.count_label}</th>}
+                        {tab.weight_kind && <th className="r">{tab.weight_kind === "bytes" ? "size" : "time"}</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((r, i) => (
+                        <tr key={r.name + r.sub}>
+                          <td className="pos">{String(i + 1).padStart(2, "0")}</td>
+                          <td>
+                            <div className="nm">{r.name}{r.sub && <span className="sb">{r.sub}</span>}</div>
+                            <div className="g-rowbar"><i style={{ width: `${Math.max(2, (100 * r[by]) / top)}%` }} /></div>
+                          </td>
+                          {tab.count_label && <td className="r"><span className="val">{fmtN(r.count)}</span></td>}
+                          {tab.weight_kind && <td className="r"><span className="val">{fmtWeight(tab.weight_kind, r.weight)}</span></td>}
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
+                <div className="g-note" style={{ marginTop: 10 }}>
+                  {tab.note ?? `Top ${rows.length}, ranked by ${by === "count" ? (tab.count_label ?? "").toLowerCase() : vk === "count" ? "size" : "time"}`}
+                </div>
+              </section>
+
+              <section className="g-panel">
+              <div className="g-head">
+                <h3>{source === "spotify" ? "Recently played" : source === "youtube" ? "Recently watched" : source === "github" ? "Latest commits" : "Recent apps"}</h3>
+                <span>{d.recent.length} items</span>
               </div>
+              {d.recent.length === 0 ? <div className="g-empty">Nothing yet</div> : (
+                <div className="g-rail-list">
+                  {d.recent.map((r, i) => (
+                    <div key={i} className="g-rc"><b title={r.title}>{r.title}</b><span>{r.sub || "\u00a0"}</span><em>{ago(r.ts)}</em></div>
+                  ))}
+                </div>
+              )}
+              </section>
+
+              </div>
+
+              <div className="g-side">
+                <section className="g-panel">
+                  <div className="g-head"><h3>Gauges</h3><span>{d.label}</span></div>
+                  <div className="g-gauges">
+                    {d.coverage && <Ring pct={d.coverage.pct / 100} value={`${d.coverage.pct}%`} sub="seen" label="coverage" warn={d.coverage.pct < 60} />}
+                    <Ring pct={d.heatmap.total_days ? d.heatmap.active_days / d.heatmap.total_days : 0} value={fmtN(d.heatmap.active_days)} sub={`/${d.heatmap.total_days}`} label="days active" />
+                    <Ring pct={peak === null ? 0 : (peak + 1) / 24} value={peak === null ? "-" : hourMono(peak)} label="peak hour" />
+                    <Ring pct={topShare} value={`${Math.round(topShare * 100)}%`} sub="top" label="top share" />
+                  </div>
+                </section>
+
+                <section className="g-panel">
+                  <div className="g-head"><h3>By hour</h3><span>peak {peak === null ? "-" : hourLabel(peak)}</span></div>
+                  <Spark values={d.by_hour} fmt={(v) => fmtValue(vk, v)} peak={peak} />
+                </section>
+
+                <section className="g-panel">
+                  <div className="g-head"><h3>By weekday</h3><span>{valueNoun}</span></div>
+                  <div className="g-wk">
+                    {d.by_weekday.map((v, i) => (
+                      <div key={i} title={`${wd[i]}: ${fmtValue(vk, v)}`}>
+                        <i className={i === wdPeak ? "hot" : ""} style={{ height: `${Math.max(3, (100 * v) / Math.max(...d.by_weekday, 1))}%` }} />
+                        <span>{wd[i].slice(0, 2)}</span>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+
+                <section className="g-panel">
+                  <div className="g-head"><h3>Last 26 weeks</h3><span>{d.heatmap.active_days}/{d.heatmap.total_days} days</span></div>
+                  <Heat days={d.heatmap.days} fmt={(v) => fmtValue(vk, v)} />
+                </section>
+              </div>
+            </div>
+
+            <section className="g-status">
+              <Cell label="source" value={SRC_NAME[source]} sub={d.label} />
+              <Cell label="state" value={d.state === "ok" ? "data in range" : d.state === "nothing_imported" ? "nothing imported" : "outside range"} tone={d.state === "ok" ? "ok" : "warn"} />
+              <Cell label="rows in db" value={fmtN(d.db.total_rows)} sub={d.db.path ? d.db.path.split(/[\\/]/).pop() : "unknown file"} mono />
+              <Cell label="coverage" value={d.coverage ? `${d.coverage.pct}%` : "n/a"} sub={d.coverage ? `${d.coverage.days_covered}/${d.coverage.days_in_period} days seen` : "no tracker data"} tone={d.coverage && d.coverage.pct < 60 ? "warn" : "ok"} />
+              <Cell label="peak hour" value={peak === null ? "no data" : hourMono(peak)} sub={peak === null ? "" : fmtValue(vk, d.by_hour[peak])} tone={peak === null ? "warn" : "ok"} />
+              <Cell label="busiest day" value={wdPeak === null ? "no data" : wd[wdPeak]} sub={wdPeak === null ? "" : fmtValue(vk, d.by_weekday[wdPeak])} tone={wdPeak === null ? "warn" : "ok"} />
+              <Cell label="top item" value={rows.length ? rows[0].name : "none"} sub={rows.length ? (tab?.col ?? "").toLowerCase() : "nothing in period"} mono />
+              <Cell label="recent" value={`${d.recent.length} items`} sub={d.recent.length ? `newest ${ago(d.recent[0].ts)}` : "nothing yet"} />
+              <Cell label="elsewhere" value={o ? `${o.youtube_videos} yt · ${o.github_commits} gh` : "-"} sub={o ? `${durText(o.spotify_ms)} spotify · ${durText(o.screen_secs * 1000)} screen` : ""} mono />
+              <Cell label="not available" value={`${d.unavailable.length} fields`} sub={d.unavailable.slice(0, 2).join(", ")} tone="warn" />
             </section>
-          )}
-          <p className="s-note">
-            {d.caveats.join(" ")} Not available from this source: {d.unavailable.join(", ")}.
-          </p>
-        </div>
-      )}
+
+            <p className="g-note">
+              {d.caveats.join(" ")} <b>Not available from this source:</b> {d.unavailable.join(", ")}.
+            </p>
+          </>
+        )}
+      </main>
     </div>
   );
 }
