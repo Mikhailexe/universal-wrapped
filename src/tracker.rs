@@ -144,8 +144,11 @@ pub fn run(db_path: &str, interval: u64, music: bool, quiet: bool) -> Result<(),
         let ts = Local::now().timestamp();
         let idle = idle_seconds().map_or(false, |s| s >= IDLE_AFTER_S);
         IDLE.store(idle, Ordering::Relaxed);
+        // Read the window once per tick: the sample uses it, and the media reader needs the title
+        // to tell a YouTube tab apart from Spotify.
+        let fg = foreground();
         if !idle {
-            if let Some((app, title)) = foreground() {
+            if let Some((app, title)) = fg.as_ref() {
                 match db::insert_sample(&conn, ts, &app, &title) {
                     Ok(()) => {
                         LAST_OK.store(ts, Ordering::Relaxed);
@@ -161,7 +164,8 @@ pub fn run(db_path: &str, interval: u64, music: bool, quiet: bool) -> Result<(),
             }
         }
         if music {
-            match nowplaying::read_spotify() {
+            let fg_title = fg.as_ref().map(|(_, t)| t.as_str());
+            match nowplaying::read_media(fg_title) {
                 Ok(snap) => {
                     set_err(&MUSIC_ERR, "");
                     if let Some(w) = session.observe(ts, snap.as_ref()) {
@@ -178,7 +182,7 @@ pub fn run(db_path: &str, interval: u64, music: bool, quiet: bool) -> Result<(),
                 Err(e) => {
                     set_err(&MUSIC_ERR, &e);
                     if !quiet && !music_err_shown {
-                        eprintln!("Spotify media session not readable: {} (screen tracking continues)", e);
+                        eprintln!("Media session not readable: {} (screen tracking continues)", e);
                         music_err_shown = true;
                     }
                 }

@@ -88,10 +88,13 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
                     if w.tz_assumed {
                         stats.assumed_local += 1;
                     }
+                    // The tracker may already have recorded this watch from the media session. The
+                    // import is the more exact record, so the live row goes, the same rule Spotify uses.
+                    drop_live_duplicate(conn, &w.watched_at, &w.title);
                     let changed = conn
                         .execute(
-                            "INSERT OR IGNORE INTO youtube_watches (video_id, watched_at, title, channel, week)
-                             VALUES (?1, ?2, ?3, ?4, ?5)",
+                            "INSERT OR IGNORE INTO youtube_watches (video_id, watched_at, title, channel, week, source)
+                             VALUES (?1, ?2, ?3, ?4, ?5, 'export')",
                             params![w.video_id, w.watched_at, w.title, w.channel, util::iso_week(&w.watched_at)],
                         )
                         .map_err(|e| e.to_string())?;
@@ -144,6 +147,21 @@ pub fn summary(conn: &Connection, weeks: usize, limit: usize) -> Result<YtSummar
         .collect::<Result<_, _>>()
         .map_err(e)?;
     Ok(YtSummary { total, top_channels, weeks: weeks_v })
+}
+
+/// Removes a live row for the same video within two minutes of an imported watch, so a watch is
+/// never counted twice. Only live rows are touched.
+const DUP_WINDOW_S: i64 = 120;
+
+fn drop_live_duplicate(conn: &Connection, watched_at: &str, title: &str) {
+    let Ok(t) = DateTime::parse_from_rfc3339(watched_at) else { return };
+    let fmt = |d: DateTime<chrono::FixedOffset>| d.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let lo = fmt(t - chrono::Duration::seconds(DUP_WINDOW_S));
+    let hi = fmt(t + chrono::Duration::seconds(DUP_WINDOW_S));
+    let _ = conn.execute(
+        "DELETE FROM youtube_watches WHERE source = 'live' AND title = ?1 AND watched_at BETWEEN ?2 AND ?3",
+        params![title, lo, hi],
+    );
 }
 
 fn collect_history_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {

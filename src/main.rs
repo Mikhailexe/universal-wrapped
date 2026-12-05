@@ -1,6 +1,6 @@
 use chrono::{Local, TimeZone};
 use clap::{Parser, Subcommand};
-use wrapped::{dashboard, db, github, recap, report, spotify, tracker, youtube};
+use wrapped::{dashboard, db, github, nowplaying, recap, report, spotify, tracker, youtube};
 
 #[derive(Parser)]
 #[command(name = "wrapped", about = "Universal Wrapped, Stage 0: window tracker + GitHub connector")]
@@ -21,6 +21,13 @@ enum Cmd {
         /// Do not record Spotify songs from the Windows media session
         #[arg(long)]
         no_music: bool,
+    },
+    /// Print what the Windows media session reports right now (check live capture before trusting it)
+    #[command(name = "nowplaying")]
+    NowPlaying {
+        /// Also print what the tracker would record from that session
+        #[arg(long)]
+        debug: bool,
     },
     /// Show the top apps by time today
     Top {
@@ -140,6 +147,26 @@ fn main() {
         }
     };
     match cli.cmd {
+        Cmd::NowPlaying { debug } => match nowplaying::probe() {
+            Ok(lines) => {
+                for l in lines {
+                    println!("{}", l);
+                }
+                if debug {
+                    let fg = tracker::foreground();
+                    let title = fg.as_ref().map(|(_, t)| t.as_str());
+                    match nowplaying::read_media(title) {
+                        Ok(Some(s)) => println!(
+                            "would record: source={} artist={:?} title={:?} playing={} pos_ms={}",
+                            s.source, s.artist, s.title, s.playing, s.pos_ms
+                        ),
+                        Ok(None) => println!("would record: nothing recognised"),
+                        Err(e) => println!("would record: error: {}", e),
+                    }
+                }
+            }
+            Err(e) => eprintln!("nowplaying: {}", e),
+        },
         Cmd::Track { interval, no_music } => {
             if !cfg!(windows) {
                 eprintln!("Tracking only works on Windows.");

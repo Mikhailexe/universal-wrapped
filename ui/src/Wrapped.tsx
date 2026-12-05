@@ -172,7 +172,7 @@ function buildSlides(d: Recap): Slide[] {
           {d.youtube.top_channels.length > 0 && (
             <RankList rows={d.youtube.top_channels.slice(0, 5).map((c) => ({ name: c.name, right: plural(c.value, "video") }))} />
           )}
-          <Note>Counted from your YouTube watch history. Takeout has no watch time, so no hours are shown.</Note>
+          <Note>Counted from your YouTube watch history and from videos the tracker caught live. No watch time is shown, because neither source reports it.</Note>
         </>
       ),
     });

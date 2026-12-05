@@ -142,6 +142,13 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     if !has_source {
         conn.execute_batch("ALTER TABLE spotify_plays ADD COLUMN source TEXT NOT NULL DEFAULT 'export';")?;
     }
+    // Same treatment for YouTube: 'live' = recorded from the media session, 'export' = Takeout.
+    let has_yt_source: bool = conn
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('youtube_watches') WHERE name='source'", [], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0)?;
+    if !has_yt_source {
+        conn.execute_batch("ALTER TABLE youtube_watches ADD COLUMN source TEXT NOT NULL DEFAULT 'export';")?;
+    }
     Ok(())
 }
 

@@ -494,7 +494,9 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
             vec!["genre", "earnings", "cover art"],
         ),
         Source::Youtube => (
-            vec!["Source: your Google Takeout watch history. Counts only; Takeout has no watch time. HTML exports read the clock as this PC's local time."],
+            vec![
+                "Source: your Google Takeout watch history, plus videos the tracker recorded live from the browser's media session while a YouTube tab was in front. Counts only, no watch time. HTML exports read the clock as this PC's local time.",
+            ],
             vec!["watch time", "thumbnails", "likes"],
         ),
         Source::Github => (

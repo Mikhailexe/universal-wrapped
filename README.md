@@ -136,7 +136,7 @@ npm run build     # writes ../assets/index.html; then rebuild with cargo
 For live editing: run `wrapped dashboard --no-open` in one terminal and `npm run dev` in `ui/` in another (the dev server proxies `/api` to port 8787).
 
 ## Desktop app (Tauri 2) - NOT TESTED after the tray change
-One app instead of PowerShell windows. It shows the dashboard (opens on Stats), runs the tracker in the background (active window every 5 s, plus Spotify songs from the Windows media session) and lives in the system tray.
+One app instead of PowerShell windows. It shows the dashboard (opens on Stats), runs the tracker in the background (active window every 5 s, plus Spotify songs and YouTube videos from the Windows media session) and lives in the system tray.
 - Closing the window hides it to the tray. Tracking keeps running. Tray icon: left click opens the window; right click menu: Open, "Start with Windows" (tick box), "Quit (stops tracking)".
 - "Start with Windows" writes a per-user entry in HKCU\Software\Microsoft\Windows\CurrentVersion\Run (no admin). After a Windows start the app opens hidden in the tray. Untick it to remove the entry.
 - Only one copy runs: starting it again brings the first window back.
@@ -178,8 +178,22 @@ Everything the app collected is in the one `wrapped.db` file (path shown in the 
 - YouTube: Google removed watch history from the Data API in 2016. Takeout is the only route (https://developers.google.com/youtube/data/revision_history).
 
 ## Spotify songs going forward (no Premium, no API)
-`wrapped track` now also reads the Windows media session (SMTC, the same thing that drives the volume pop-up) every interval. If Spotify (desktop app, also when it is not the focused window) is playing, the song is stored in the same `spotify_plays` table as the export, so the Spotify stats page shows both. Rules: a play is stored once it reached 30 s of real playback (same rule as the export), the row keeps updating while the song plays, pauses are not counted, gaps over 15 s (sleep) are not counted, ads and tracks without an artist are ignored. Only sessions whose app id contains "spotify" are recorded, so YouTube in a browser is not mixed in. Turn off with `wrapped track --no-music`. It only sees songs from the day you start tracking. Overlap warning: if you later import a Spotify export that covers the same days, the same song can appear twice (timestamps differ by a few seconds). Import the export first, then track.
+`wrapped track` now also reads the Windows media session (SMTC, the same thing that drives the volume pop-up) every interval. If Spotify (desktop app, also when it is not the focused window) is playing, the song is stored in the same `spotify_plays` table as the export, so the Spotify stats page shows both. Rules: a play is stored once it reached 30 s of real playback (same rule as the export), the row keeps updating while the song plays, pauses are not counted, gaps over 15 s (sleep) are not counted, ads and tracks without an artist are ignored. Only sessions whose app id contains "spotify" are recorded, so YouTube in a browser is not mixed in (it is recorded separately, see below). Turn off with `wrapped track --no-music`. It only sees songs from the day you start tracking. Overlap warning: if you later import a Spotify export that covers the same days, the same song can appear twice (timestamps differ by a few seconds). Import the export first, then track.
 NOT TESTED on a real Windows PC: the Windows part type-checks against the Windows API but I could not run it. The counting logic has unit tests.
+
+## YouTube videos going forward (live capture)
+The same media session carries what a browser plays, so `wrapped track` (and the desktop app) now records YouTube videos too, into the same `youtube_watches` table as the Takeout import, marked `source = 'live'`. Rules:
+- A browser's session is only recorded as YouTube when the window in front is a YouTube page (its title contains `- YouTube`, which also covers YouTube Music, whatever the browser appends to the title). Other browser video is ignored, so a Netflix tab is not filed as YouTube.
+- A video is stored once it reached 30 s of real playback, the row keeps updating while it plays, pauses and gaps over 15 s (sleep) are not counted, and ads (`Advertisement`) are skipped.
+- The media session gives no video id, so the row's id is a hash of the channel and title. Two different videos with the same title on the same channel look like one.
+- If you import a Takeout history later, a live row for the same video within 2 minutes of an imported watch is deleted, so the watch is counted once (the import wins).
+- Known limit: a video playing in a background tab, or in a window that is not in front, is not recorded. YouTube also does not report a position for every video, so a video on repeat may be stored as one long watch instead of two.
+
+To see what this PC actually reports before trusting any of it:
+```
+.\target\release\wrapped.exe nowplaying --debug
+```
+It prints the window in front, then every media session with its app id, play state, position and title, and finally the row the tracker would store. If a YouTube video is playing and nothing shows up there, the media session is the reason, not the parser.
 
 ## Start view and motion
 The app now opens on Stats (Wrapped is one click away; `#view=wrapped` in the address opens it directly). Stats has count-up numbers, staggered cards and rows, growing bars, a fading heatmap and hover lift. Wrapped slides slide in from the direction you move. Everything is off when Windows "Animation effects" / reduced motion is on (prefers-reduced-motion).
@@ -192,7 +206,8 @@ In the desktop app, Stats > "Add data" opens the Data page: pick your Spotify ex
 
 - Imports run in one transaction each and the database uses WAL, so a failed import leaves nothing half-written and the tracker keeps writing during an import.
 - The original Spotify/YouTube file you pick is copied to an `imports` folder next to `wrapped.db`, so it can be re-imported if parsing improves.
-- Spotify: a play recorded by the tracker and then found in an export (same song, end times within 2 minutes) is counted once; the export row wins. Known limit: a song on repeat (same track back to back) is seen as one listen by the live tracker, because the media session gives no play position.
+- Spotify: a play recorded by the tracker and then found in an export (same song, end times within 2 minutes) is counted once; the export row wins. A song on repeat (same track back to back) is stored as two listens when the player reports a playback position and it jumps back to the start; players that report no position give one long listen instead.
+- YouTube live capture: see "YouTube videos going forward" above for what is and is not recorded.
 - YouTube: ads and YouTube Music entries are left out. Titles are read in any language; HTML dates need an English month name ("Dec 4, 2026, 3:04:15 PM EET"), other languages are reported as unreadable. A zone name that is not recognised is read as this PC's time.
 - GitHub: commits are read from each repo's default branch only. Repos listed: owned, collaborator and organization repos (with a token; without one only the user's public repos).
 - Screen time: the tracker (desktop app and `wrapped track`) stops recording after 5 minutes without keyboard/mouse input and the tray tooltip says `idle, not recording`; Spotify plays are still recorded. Windows from some apps (UWP) show as `ApplicationFrameHost.exe`; processes that cannot be inspected show as `(protected process)`.
