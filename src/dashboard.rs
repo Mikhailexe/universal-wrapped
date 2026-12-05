@@ -65,7 +65,10 @@ pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value
         .unwrap_or_default();
     Ok(json!({
         "db": {
-            "path": path,
+            "path": path.clone(),
+        // A database this program is not reading, where an older version looked for one. Shown on
+        // every page rather than silently preferred.
+        "stray": crate::db::stray_databases(&path),
             "samples": count("SELECT COUNT(*) FROM samples"),
             "last_sample_ts": count("SELECT COALESCE(MAX(ts),0) FROM samples"),
             "github_commits": count("SELECT COUNT(*) FROM github_commits"),

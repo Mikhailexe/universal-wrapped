@@ -1,60 +1,59 @@
 use rusqlite::{params, Connection};
 
-/// Where the database lives. Order: explicit --db, WRAPPED_DB env var,
-/// ./wrapped.db if it exists, a wrapped.db in a parent folder of the
-/// executable (e.g. src-tauri/target/release/ -> project folder), else
-/// ./wrapped.db (created on first use).
+/// Where the database lives. One canonical file, so the app, the page and the command line can
+/// never read different ones: `--db` when given, then `WRAPPED_DB`, then the user's data folder
+/// (`%APPDATA%\UniversalWrapped\wrapped.db` on Windows).
+///
+/// The current folder and the folder around the executable are deliberately not searched. A
+/// wrapped.db left in either place used to win over the real one, which switched a person to an
+/// empty database without saying anything.
 pub fn resolve_path(explicit: Option<&str>) -> String {
-    find_existing(explicit).unwrap_or_else(|| "wrapped.db".to_string())
-}
-
-/// For the desktop app: like `resolve_path`, but when no database is found the app uses its own
-/// file in the user's data folder (%APPDATA%\UniversalWrapped\wrapped.db on Windows), so nothing
-/// has to be configured.
-pub fn resolve_path_desktop() -> String {
-    if let Some(p) = find_existing(None) {
-        return p;
-    }
-    let base = std::env::var("APPDATA")
-        .or_else(|_| std::env::var("XDG_DATA_HOME"))
-        .or_else(|_| std::env::var("HOME").map(|h| format!("{}/.local/share", h)));
-    if let Ok(b) = base {
-        let dir = std::path::Path::new(&b).join("UniversalWrapped");
-        if std::fs::create_dir_all(&dir).is_ok() {
-            return dir.join("wrapped.db").to_string_lossy().to_string();
-        }
-    }
-    "wrapped.db".to_string()
-}
-
-fn find_existing(explicit: Option<&str>) -> Option<String> {
     if let Some(p) = explicit {
-        return Some(p.to_string());
+        return p.to_string();
     }
     if let Ok(p) = std::env::var("WRAPPED_DB") {
         if !p.trim().is_empty() {
-            return Some(p);
+            return p;
         }
     }
-    if std::path::Path::new("wrapped.db").exists() {
-        return Some("wrapped.db".to_string());
+    data_dir().unwrap_or_else(|| "wrapped.db".to_string())
+}
+
+/// The desktop app reads the same one file as everything else.
+pub fn resolve_path_desktop() -> String {
+    resolve_path(None)
+}
+
+fn data_dir() -> Option<String> {
+    let base = std::env::var("APPDATA")
+        .or_else(|_| std::env::var("XDG_DATA_HOME"))
+        .or_else(|_| std::env::var("HOME").map(|h| format!("{}/.local/share", h)))
+        .ok()?;
+    let dir = std::path::Path::new(&base).join("UniversalWrapped");
+    std::fs::create_dir_all(&dir).ok()?;
+    Some(dir.join("wrapped.db").to_string_lossy().to_string())
+}
+
+/// A wrapped.db this program is not using, sitting where an older version looked for it: in the
+/// folder it was started from, or next to the executable. Reported on the page instead of being
+/// silently preferred, because reading the wrong file looks exactly like losing all the data.
+pub fn stray_databases(canonical: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |p: std::path::PathBuf| {
+        let s = p.to_string_lossy().to_string();
+        if s != canonical && p.exists() && !out.contains(&s) {
+            out.push(s);
+        }
+    };
+    if let Ok(cwd) = std::env::current_dir() {
+        push(cwd.join("wrapped.db"));
     }
     if let Ok(exe) = std::env::current_exe() {
-        let mut dir = exe.parent().map(|d| d.to_path_buf());
-        for _ in 0..6 {
-            match dir {
-                Some(d) => {
-                    let cand = d.join("wrapped.db");
-                    if cand.exists() {
-                        return Some(cand.to_string_lossy().to_string());
-                    }
-                    dir = d.parent().map(|x| x.to_path_buf());
-                }
-                None => break,
-            }
+        if let Some(d) = exe.parent() {
+            push(d.join("wrapped.db"));
         }
     }
-    None
+    out
 }
 
 pub fn open(path: &str) -> rusqlite::Result<Connection> {

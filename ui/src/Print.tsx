@@ -143,10 +143,28 @@ export function ago(ts: number): string {
 }
 
 /** A page-level shell: the paper, the grain, the top bar. */
+/** Which file the page is reading, and a loud line when another database is also on this PC.
+ *  One canonical file now, so this should stay quiet; it speaks up when it should not be quiet. */
+function Where() {
+  const [info, setInfo] = useState<{ path?: string; stray?: string[] } | null>(null);
+  useEffect(() => {
+    fetch("/api/info").then((r) => r.json()).then((d) => setInfo(d.db ?? null)).catch(() => setInfo(null));
+  }, []);
+  const stray = info?.stray ?? [];
+  if (!info?.path || stray.length === 0) return null;
+  return (
+    <div className="p-note" style={{ margin: "10px 30px 0", borderColor: "var(--acc)" }}>
+      <b>Reading {info.path}.</b> Another database is also on this PC and is <b>not</b> the one in use: {stray.join(", ")}.
+      {" "}Delete it, or start the app with --db pointing at the file you want.
+    </div>
+  );
+}
+
 export function Paper({ view, go, children, src }: { view: View; go: (v: View) => void; children: React.ReactNode; src?: string }) {
   return (
     <div className={`p-app${STATIC ? " g-static" : ""}`} data-src={src}>
       <PrintTop view={view} go={go} />
+      <Where />
       {children}
     </div>
   );
