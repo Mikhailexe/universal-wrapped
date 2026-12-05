@@ -13,4 +13,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-updater = "2"
+# The updater's settings in tauri.conf.json are read by tauri::generate_context!, which needs
+# serde_json in this crate to parse them at compile time.
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 wrapped = { path = ".." }
