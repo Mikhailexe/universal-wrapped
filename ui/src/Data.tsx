@@ -105,8 +105,8 @@ function ActivityWatch({ onDone }: { onDone: () => void }) {
       </div>
       {st && !st.connected && (
         <div className="note">
-          {st.error || "Nothing answered on port 5600."} ActivityWatch is a separate free app from activitywatch.net; it has to be
-          installed and running on this PC.
+          {st.error ? `${st.error}. ` : "Nothing answered on port 5600. "}
+          ActivityWatch is a separate free app from activitywatch.net; it has to be installed and running on this PC.
         </div>
       )}
       {im && im.rows > 0 && (
