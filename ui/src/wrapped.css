@@ -16,10 +16,12 @@
   user-select: none;
   color: #e9f2f8;
   background:
-    radial-gradient(1000px 720px at 8% -10%, color-mix(in srgb, var(--orb) 34%, transparent), transparent 62%),
-    radial-gradient(900px 640px at 96% 106%, color-mix(in srgb, var(--orb) 20%, transparent), transparent 60%),
-    radial-gradient(1200px 800px at 50% 50%, rgba(70, 110, 255, 0.1), transparent 70%),
-    linear-gradient(168deg, #070d13, #04070c 62%);
+    radial-gradient(1100px 780px at 2% -16%, color-mix(in srgb, var(--orb) 50%, transparent), transparent 60%),
+    radial-gradient(1000px 720px at 96% -14%, rgba(124, 58, 237, 0.55), transparent 60%),
+    radial-gradient(950px 700px at 102% 106%, rgba(255, 66, 108, 0.36), transparent 62%),
+    radial-gradient(1200px 860px at -4% 108%, rgba(56, 132, 255, 0.46), transparent 64%),
+    radial-gradient(900px 620px at 50% 50%, rgba(88, 60, 220, 0.18), transparent 72%),
+    linear-gradient(168deg, #0b1725, #04070c 62%);
   transition: background 0.6s;
 }
 /* instrument grid over the field */
@@ -49,15 +51,15 @@
 .w-slide {
   position: relative;
   z-index: 1;
-  max-width: 780px;
+  max-width: 860px;
   width: calc(100% - 40px);
   margin-top: 40px;
-  padding: 34px 38px 32px;
+  padding: 34px 40px 30px;
   text-align: left;
   pointer-events: none;
   border-radius: 18px;
   border: 1px solid rgba(150, 210, 235, 0.16);
-  background: linear-gradient(158deg, rgba(18, 30, 40, 0.93), rgba(6, 11, 17, 0.95));
+  background: linear-gradient(158deg, color-mix(in srgb, var(--accent) 10%, rgba(17, 29, 39, 0.86)), rgba(6, 11, 17, 0.9));
   box-shadow:
     0 40px 90px -40px rgba(0, 0, 0, 1),
     0 0 90px -50px color-mix(in srgb, var(--accent) 90%, transparent),

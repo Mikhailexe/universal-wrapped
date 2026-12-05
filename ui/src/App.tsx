@@ -4,7 +4,9 @@ import { SiteIcon } from "./SiteIcon";
 import Wrapped from "./Wrapped";
 import DataView from "./Data";
 import TrackerPill from "./Tracker";
+import { Icon } from "./icons";
 import StatsView from "./Stats";
+import { Rail } from "./Rail";
 import "./glass.css";
 
 function fmtDur(s: number): string {
@@ -65,6 +67,8 @@ function Cell({ label, value, sub, tone, mono }: { label: string; value: string;
   );
 }
 
+const STATIC = /(^|[#&?])static\b/.test(location.hash);
+
 const TABS: [Scope, string][] = [["week", "This week"], ["lastweek", "Last week"], ["month", "This month"], ["year", "This year"]];
 
 export default function App() {
@@ -86,7 +90,16 @@ export default function App() {
       .catch((e: Error) => setErr(`Could not load: ${e.message}`));
   }, [scope]);
 
-  if (view === "data") return <DataView onBack={() => setView("stats")} />;
+  if (view === "data") {
+    return (
+      <div className={`g-app${STATIC ? " g-static" : ""}`}>
+        <Rail view="data" go={setView} />
+        <main className="g-main">
+          <DataView onBack={() => setView("stats")} />
+        </main>
+      </div>
+    );
+  }
 
   if (view === "stats") {
     return <StatsView onData={() => setView("data")} onWrapped={() => setView("wrapped")} onDashboard={() => setView("dashboard")} />;
@@ -100,24 +113,8 @@ export default function App() {
   const topShare = data && data.screen.seconds > 0 && topApp ? topApp.value / data.screen.seconds : 0;
 
   return (
-    <div className="g-app">
-      <aside className="g-rail">
-        <div className="g-logo">UW</div>
-        <nav className="g-src">
-          <button className="on" onClick={() => setView("dashboard")} title="Dashboard">
-            <span className="g-abbr">DASH</span>
-            <span className="g-src-bar"><i style={{ width: "100%" }} /></span>
-          </button>
-          <button onClick={() => setView("stats")} title="Stats">
-            <span className="g-abbr">STAT</span>
-            <span className="g-src-bar"><i style={{ width: "70%" }} /></span>
-          </button>
-        </nav>
-        <div className="g-rail-foot">
-          <button onClick={() => setView("wrapped")}>Wrap</button>
-          <button onClick={() => setView("data")}>Data</button>
-        </div>
-      </aside>
+    <div className={`g-app${STATIC ? " g-static" : ""}`}>
+      <Rail view="dashboard" go={setView} />
 
       <main className="g-main">
         <header className="g-bar">

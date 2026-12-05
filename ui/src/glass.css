@@ -31,8 +31,8 @@
   color: var(--g-ink);
   padding: 14px 18px 26px 14px;
   display: grid;
-  grid-template-columns: 92px minmax(0, 1fr);
-  gap: 14px;
+  grid-template-columns: 74px minmax(0, 1fr);
+  gap: 16px;
   align-items: start;
 }
 /* The ambient field the glass floats over. Painted once, fixed, no filters. */
@@ -43,10 +43,13 @@
   z-index: 0;
   pointer-events: none;
   background:
-    radial-gradient(920px 640px at 6% -14%, color-mix(in srgb, var(--g-accent) 24%, transparent), transparent 62%),
-    radial-gradient(780px 540px at 94% 2%, color-mix(in srgb, var(--g-accent) 11%, transparent), transparent 58%),
-    radial-gradient(1100px 720px at 52% 122%, rgba(78, 116, 255, 0.16), transparent 66%),
-    linear-gradient(168deg, #060b11, #04070c 60%);
+    radial-gradient(1250px 860px at 0% -20%, color-mix(in srgb, var(--g-accent) 52%, transparent), transparent 62%),
+    radial-gradient(1150px 820px at 88% -18%, rgba(124, 58, 237, 0.58), transparent 60%),
+    radial-gradient(1050px 800px at 102% 104%, rgba(255, 66, 108, 0.40), transparent 62%),
+    radial-gradient(1350px 950px at 2% 112%, rgba(56, 132, 255, 0.52), transparent 64%),
+    radial-gradient(780px 540px at 52% 50%, rgba(96, 70, 235, 0.20), transparent 74%),
+    linear-gradient(172deg, #0c1a2a, #05080e 58%);
+  animation: gDrift 54s ease-in-out infinite alternate;
 }
 /* Instrument grid, fading out toward the bottom. */
 .g-app::after {
@@ -73,12 +76,24 @@
 /* ---------- surfaces ---------- */
 .g-panel {
   position: relative;
-  background: var(--g-surface);
-  border: 1px solid var(--g-edge);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.06), rgba(255, 255, 255, 0) 44%),
+    linear-gradient(158deg, color-mix(in srgb, var(--g-accent) 12%, rgba(15, 25, 34, 0.84)), rgba(7, 12, 18, 0.88));
+  border: 1px solid color-mix(in srgb, var(--g-accent) 20%, rgba(150, 210, 235, 0.15));
   border-radius: var(--g-r);
-  box-shadow: var(--g-shadow);
+  box-shadow: 0 28px 64px -28px rgba(0, 0, 0, 1), 0 2px 0 rgba(255, 255, 255, 0.02), inset 0 1px 0 rgba(196, 238, 255, 0.1);
   padding: 14px 16px;
   min-width: 0;
+}
+/* The light the panel floats in: a soft radial bloom behind it, no blur filter. */
+.g-panel::after {
+  content: "";
+  position: absolute;
+  inset: -30px -18px -20px;
+  z-index: -1;
+  border-radius: 30px;
+  pointer-events: none;
+  background: radial-gradient(58% 64% at 50% 4%, color-mix(in srgb, var(--g-accent) 24%, transparent), transparent 72%);
 }
 /* Light caught on the top edge of the glass. */
 .g-panel::before {
@@ -102,67 +117,60 @@
 .g-num { font-variant-numeric: tabular-nums; letter-spacing: -0.03em; font-weight: 600; }
 .g-glow { text-shadow: 0 0 26px color-mix(in srgb, var(--g-accent) 40%, transparent); }
 
-/* ---------- left rail ---------- */
+/* ---------- floating nav rail ---------- */
 .g-rail {
   position: sticky;
-  top: 14px;
+  top: 16px;
+  justify-self: center;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 10px 8px;
-  background: linear-gradient(180deg, rgba(16, 27, 35, 0.92), rgba(6, 11, 16, 0.94));
-  border: 1px solid var(--g-edge);
-  border-radius: 16px;
-  box-shadow: var(--g-shadow);
+  align-items: center;
+  gap: 8px;
+  padding: 8px;
+  border-radius: 999px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.14), rgba(255, 255, 255, 0.02) 44%, rgba(255, 255, 255, 0.06)),
+    color-mix(in srgb, var(--g-accent) 13%, rgba(10, 18, 26, 0.7));
+  border: 1px solid rgba(255, 255, 255, 0.17);
+  box-shadow:
+    0 30px 64px -24px rgba(0, 0, 0, 1),
+    0 0 46px -20px color-mix(in srgb, var(--g-accent) 85%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24);
 }
-.g-logo {
-  font-family: var(--g-mono);
-  font-size: 11px;
-  letter-spacing: 0.1em;
-  text-align: center;
-  color: var(--g-ink);
-  padding: 6px 0 8px;
-  border-bottom: 1px solid var(--g-edge);
-}
-.g-src { display: flex; flex-direction: column; gap: 6px; }
-.g-src button {
+.g-nav { position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.g-navitem {
+  position: relative;
+  z-index: 1;
+  width: 42px;
+  height: 42px;
   display: grid;
-  gap: 4px;
-  padding: 7px 6px 6px;
+  place-items: center;
+  border: 0;
+  border-radius: 50%;
   background: transparent;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  color: var(--g-ink-3);
-  font: inherit;
+  color: rgba(233, 242, 248, 0.44);
   cursor: pointer;
-  text-align: left;
+  transition: color 0.25s ease, background 0.25s ease, transform 0.25s cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.g-src button:hover { border-color: var(--g-edge); color: var(--g-ink-2); }
-.g-src button.on {
-  background: color-mix(in srgb, var(--g-accent) 13%, transparent);
-  border-color: color-mix(in srgb, var(--g-accent) 40%, transparent);
-  color: var(--g-ink);
-  box-shadow: 0 0 22px -6px color-mix(in srgb, var(--g-accent) 55%, transparent);
+.g-navitem:hover { color: #e9f2f8; background: rgba(255, 255, 255, 0.08); }
+.g-navitem:active { transform: scale(0.93); }
+.g-navitem.on { color: #04120c; }
+.g-navind {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 0;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: var(--g-accent);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 255, 255, 0.55),
+    0 0 28px -2px var(--g-accent),
+    0 10px 22px -10px rgba(0, 0, 0, 0.9);
+  transition: transform 0.4s cubic-bezier(0.34, 1.35, 0.5, 1);
 }
-.g-abbr { color: inherit; font-size: 9.5px; }
-.g-src button.on .g-abbr { color: var(--g-accent-2); }
-.g-src-bar { display: block; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
-.g-src-bar i { display: block; height: 100%; border-radius: 2px; background: currentColor; opacity: 0.55; }
-.g-src button.on .g-src-bar i { background: var(--g-accent); opacity: 1; }
-.g-rail-foot { margin-top: auto; display: grid; gap: 6px; padding-top: 8px; border-top: 1px solid var(--g-edge); }
-.g-rail-foot button {
-  font-family: var(--g-mono);
-  font-size: 9.5px;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-  padding: 7px 4px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--g-edge);
-  border-radius: 8px;
-  color: var(--g-ink-2);
-  cursor: pointer;
-}
-.g-rail-foot button:hover { color: var(--g-ink); border-color: var(--g-edge-hi); }
+.g-nav-sep { flex: 0 0 1px; width: 18px; height: 1px; background: rgba(255, 255, 255, 0.18); }
 
 /* ---------- main column ---------- */
 .g-main { display: flex; flex-direction: column; gap: 12px; min-width: 0; padding: 0; }
@@ -173,10 +181,12 @@
   gap: 14px;
   flex-wrap: wrap;
   padding: 10px 14px;
-  background: linear-gradient(120deg, rgba(18, 31, 40, 0.92), rgba(7, 12, 18, 0.9));
-  border: 1px solid var(--g-edge);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0) 46%),
+    linear-gradient(120deg, color-mix(in srgb, var(--g-accent) 9%, rgba(18, 31, 40, 0.93)), rgba(7, 12, 18, 0.92));
+  border: 1px solid color-mix(in srgb, var(--g-accent) 18%, rgba(150, 210, 235, 0.14));
   border-radius: 14px;
-  box-shadow: var(--g-shadow);
+  box-shadow: 0 24px 56px -26px rgba(0, 0, 0, 1), inset 0 1px 0 rgba(196, 238, 255, 0.1);
   margin: 0;
 }
 .g-bar h1 { margin: 0; font-size: 16px; font-weight: 600; letter-spacing: -0.01em; }
@@ -205,7 +215,7 @@
 
 /* ---------- KPI strip ---------- */
 .g-kpis { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; }
-.g-kpi { padding: 11px 13px 12px; overflow: hidden; }
+.g-kpi { padding: 11px 13px 12px; overflow: hidden; border-radius: 12px; }
 .g-kpi-lb { display: block; margin-bottom: 6px; }
 .g-kpi-val { font-size: 30px; line-height: 1.1; display: flex; align-items: baseline; gap: 4px; }
 .g-kpi-val span { font-size: 13px; font-weight: 500; color: var(--g-ink-2); letter-spacing: 0; }
@@ -267,8 +277,9 @@
 /* ---------- spark chart ---------- */
 .g-sparkwrap { position: relative; }
 .g-spark { display: block; width: 100%; height: 92px; }
-.g-spark-line { fill: none; stroke: var(--g-accent); stroke-width: 1.6; vector-effect: non-scaling-stroke; }
-.g-spark-glow { fill: none; stroke: var(--g-accent); stroke-width: 7; opacity: 0.16; vector-effect: non-scaling-stroke; }
+.g-spark-line { fill: none; stroke: var(--g-accent); stroke-width: 1.6; vector-effect: non-scaling-stroke;
+  stroke-dasharray: 440; stroke-dashoffset: 440; animation: gDraw 1.15s cubic-bezier(0.2, 0.8, 0.2, 1) 0.18s forwards; }
+.g-spark-glow { fill: none; stroke: var(--g-accent); stroke-width: 7; opacity: 0.16; vector-effect: non-scaling-stroke; animation: gFade 0.7s ease 0.75s both; }
 .g-spark-dot { fill: var(--g-accent); }
 .g-spark-dot-halo { fill: var(--g-accent); opacity: 0.22; }
 .g-axis { display: flex; justify-content: space-between; font-family: var(--g-mono); font-size: 9px; letter-spacing: 0.1em; color: var(--g-ink-3); margin-top: 5px; text-transform: uppercase; }
@@ -370,11 +381,23 @@
 .g-site-row span { font-size: 12.5px; }
 .g-site-row b { margin-left: auto; font-family: var(--g-mono); font-size: 10.5px; color: var(--g-ink-2); font-weight: 500; }
 
+/* ---------- cross-fade on source or period change ---------- */
+.g-fade { display: flex; flex-direction: column; gap: 12px; animation: gFade 0.28s ease both; }
+.g-fade > * { animation: gIn 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.g-fade > *:nth-child(1) { animation-delay: 0.02s; }
+.g-fade > *:nth-child(2) { animation-delay: 0.07s; }
+.g-fade > *:nth-child(3) { animation-delay: 0.12s; }
+.g-fade > *:nth-child(4) { animation-delay: 0.17s; }
+.g-fade > *:nth-child(5) { animation-delay: 0.22s; }
+.g-fade > *:nth-child(6) { animation-delay: 0.26s; }
+
 /* ---------- motion ---------- */
 @keyframes gIn { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes gGrow { from { transform: scaleY(0); } to { transform: scaleY(1); } }
 @keyframes gWipe { from { transform: scaleX(0); } to { transform: scaleX(1); } }
+@keyframes gDrift { from { transform: translate3d(0, 0, 0) scale(1.02); } to { transform: translate3d(-2.5%, 1.8%, 0) scale(1.1); } }
 @keyframes gFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes gDraw { to { stroke-dashoffset: 0; } }
 .g-panel { animation: gIn 0.4s ease both; }
 .g-kpi:nth-child(1) { animation-delay: 0.02s; }
 .g-kpi:nth-child(2) { animation-delay: 0.06s; }
@@ -419,3 +442,11 @@
 .t-pill i { width: 5px; height: 5px; border-radius: 50%; background: var(--g-ok); box-shadow: 0 0 8px var(--g-ok); }
 .t-pill.warn i { background: var(--g-warn); box-shadow: 0 0 8px var(--g-warn); }
 .t-pill.bad i { background: var(--g-bad); box-shadow: 0 0 8px var(--g-bad); }
+
+/* ---------- settled state ----------
+   #static in the hash pins every animation to its end state, so a screenshot
+   never catches a panel mid-fade. Reduced-motion users get the same. */
+.g-static *, .g-static *::before, .g-static *::after { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .g-app::before, .g-panel, .g-panel::after, .g-fade > *, .g-bar { animation: none !important; }
+}

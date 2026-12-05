@@ -25,18 +25,22 @@ body { margin:0; min-height:100vh; color:var(--g-ink, #e9f2f8);
   font:400 15px/1.5 "Inter Variable",Inter,"SF Pro Display","Segoe UI Variable Display","Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
   font-feature-settings:"cv11","ss03","calt"; -webkit-font-smoothing:antialiased; text-rendering:optimizeLegibility;
   background:
-    radial-gradient(920px 640px at 6% -14%, rgba(47,224,138,.16), transparent 62%),
-    radial-gradient(780px 540px at 94% 2%, rgba(56,189,248,.10), transparent 58%),
-    radial-gradient(1100px 720px at 52% 122%, rgba(78,116,255,.16), transparent 66%),
-    linear-gradient(168deg,#060b11,#04070c 60%);
+    radial-gradient(1150px 800px at 1% -18%, rgba(47,224,138,.30), transparent 60%),
+    radial-gradient(900px 640px at 103% -6%, rgba(56,189,248,.18), transparent 56%),
+    radial-gradient(1050px 780px at 74% 118%, rgba(78,116,255,.22), transparent 62%),
+    linear-gradient(172deg,#08121a,#04070c 54%);
   background-attachment:fixed; background-color:#04070c; min-height:100vh; }
 
 /* Surfaces. No backdrop-filter and no filter: blur: live blur over a scrolling
    document is what produced the dark band on WebView2, and plain gradients,
    hairlines and shadows rasterise identically in Chrome and WebView2. */
-.glass, .card { background: linear-gradient(158deg, rgba(17,29,38,.9), rgba(7,12,18,.93));
-  border:1px solid rgba(150,210,235,.12); border-radius:12px;
-  box-shadow:0 20px 46px -22px rgba(0,0,0,.95), inset 0 1px 0 rgba(196,238,255,.06); }
+.glass, .card { position:relative; z-index:0;
+  background: linear-gradient(180deg, rgba(255,255,255,.055), rgba(255,255,255,0) 44%),
+    linear-gradient(158deg, rgba(21,36,46,.93), rgba(7,12,18,.94));
+  border:1px solid rgba(150,210,235,.16); border-radius:12px;
+  box-shadow:0 28px 64px -28px rgba(0,0,0,1), inset 0 1px 0 rgba(196,238,255,.10); }
+.glass::after, .card::after { content:""; position:absolute; inset:-26px -16px -18px; z-index:-1; border-radius:28px; pointer-events:none;
+  background: radial-gradient(58% 64% at 50% 4%, rgba(47,224,138,.16), transparent 72%); }
 
 header { margin:18px 28px 6px; padding:12px 18px; display:flex; flex-wrap:wrap; align-items:center; gap:16px; justify-content:space-between; }
 h1 { margin:0; font-size:19px; font-weight:600; letter-spacing:-.015em; }

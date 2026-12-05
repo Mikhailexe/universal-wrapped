@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Period, RankRow, Source, Stats, Tab } from "./types";
 import TrackerPill from "./Tracker";
+import { Icon } from "./icons";
 import "./stats.css";
 
 const PERIODS: [Period, string][] = [
@@ -8,7 +9,6 @@ const PERIODS: [Period, string][] = [
   ["4weeks", "Last 4 weeks"], ["6months", "Last 6 months"], ["year", "This year"], ["all", "All time"],
 ];
 const SOURCES: [Source, string][] = [["spotify", "Spotify"], ["youtube", "YouTube"], ["github", "GitHub"], ["screen", "Screen time"]];
-const ABBR: Record<Source, string> = { spotify: "SPO", youtube: "YT", github: "GH", screen: "SCR" };
 const TITLES: Record<Source, string> = { spotify: "Listening Stats", youtube: "Watch Stats", github: "Contribution Stats", screen: "Screen Time Stats" };
 const THEMES: Record<Source, string> = { spotify: "th-spotify", youtube: "th-youtube", github: "th-github", screen: "th-screen" };
 const SRC_NAME: Record<Source, string> = { spotify: "Spotify", youtube: "YouTube", github: "GitHub", screen: "screen time" };
@@ -183,39 +183,35 @@ export default function StatsView({ onWrapped, onDashboard, onData }: { onWrappe
   const o = d?.other;
   const vk = d?.value_kind ?? "count";
   const valueNoun = vk === "count" ? (source === "github" ? "commits" : "videos") : "time";
-  const otherMax = o ? Math.max(o.spotify_ms / 60000, o.youtube_videos, o.github_commits, o.screen_secs / 60, 1) : 1;
-  const railBar: Record<Source, number> = o
-    ? {
-        spotify: (o.spotify_ms / 60000) / otherMax,
-        youtube: o.youtube_videos / otherMax,
-        github: o.github_commits / otherMax,
-        screen: (o.screen_secs / 60) / otherMax,
-      }
-    : { spotify: 0, youtube: 0, github: 0, screen: 0 };
   const topShare = rowSum > 0 ? (rows[0]?.[by] ?? 0) / rowSum : 0;
 
   return (
     <div className={`g-app ${THEMES[source]}${STATIC ? " g-static" : ""}`}>
       <aside className="g-rail">
-        <div className="g-logo">UW</div>
-        <nav className="g-src">
+        <nav className="g-nav">
+          <span
+            className="g-navind"
+            style={{ transform: `translateY(${Math.max(0, SOURCES.findIndex(([s]) => s === source)) * 48}px)` }}
+          />
           {SOURCES.map(([s, l]) => (
             <button
               key={s}
-              className={s === source ? "on" : ""}
+              className={`g-navitem${s === source ? " on" : ""}`}
               onClick={() => { setSource(s); setTabIdx(0); setRankBy("count"); }}
               title={l}
+              aria-label={l}
+              aria-pressed={s === source}
             >
-              <span className="g-abbr">{ABBR[s]}</span>
-              <span className="g-src-bar"><i style={{ width: `${Math.max(6, Math.round((railBar[s] || 0) * 100))}%` }} /></span>
+              <Icon name={s} />
             </button>
           ))}
         </nav>
-        <div className="g-rail-foot">
-          <button onClick={onWrapped}>Wrap</button>
-          <button onClick={onDashboard}>Dash</button>
-          <button onClick={onData}>Data</button>
-        </div>
+        <span className="g-nav-sep" />
+        <nav className="g-nav">
+          <button className="g-navitem" onClick={onWrapped} title="Wrapped" aria-label="Wrapped"><Icon name="wrapped" /></button>
+          <button className="g-navitem" onClick={onDashboard} title="Dashboard" aria-label="Dashboard"><Icon name="dashboard" /></button>
+          <button className="g-navitem" onClick={onData} title="Data" aria-label="Data"><Icon name="data" /></button>
+        </nav>
       </aside>
 
       <main className="g-main">
@@ -233,7 +229,7 @@ export default function StatsView({ onWrapped, onDashboard, onData }: { onWrappe
         {err && <div className="g-panel g-err">{err}</div>}
 
         {d && tab && (
-          <>
+          <div className="g-fade" key={`${source}-${period}`}>
             <section className="g-kpis">
               {d.kpis.map((k, ki) => (
                 <Kpi
@@ -407,7 +403,7 @@ export default function StatsView({ onWrapped, onDashboard, onData }: { onWrappe
             <p className="g-note">
               {d.caveats.join(" ")} <b>Not available from this source:</b> {d.unavailable.join(", ")}.
             </p>
-          </>
+          </div>
         )}
       </main>
     </div>
