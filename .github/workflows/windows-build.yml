@@ -37,6 +37,11 @@ jobs:
         run: cargo install tauri-cli --version "^2" --locked
       - name: Build desktop app and installers
         working-directory: src-tauri
+        env:
+          # Signs the updater bundle. Without the secret the build still runs, but no update
+          # can be installed, so the collect step fails loudly instead of shipping a dead updater.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: cargo tauri build
       - name: Collect files
         shell: pwsh
@@ -47,6 +52,20 @@ jobs:
           Get-ChildItem src-tauri\target\release\bundle -Recurse -Include *.msi,*.exe | ForEach-Object { Copy-Item $_.FullName out\ }
           # The browser extension ships as a zip of plain files: unzip, Load unpacked, no build step.
           Compress-Archive -Path extension\* -DestinationPath out\universal-wrapped-extension.zip -Force
+          # Updater: the signed bundle, its signature, and the manifest the app reads at startup.
+          $sig = Get-ChildItem src-tauri\target\release\bundle -Recurse -Include *.nsis.zip.sig | Select-Object -First 1
+          $zip = Get-ChildItem src-tauri\target\release\bundle -Recurse -Include *.nsis.zip | Select-Object -First 1
+          if (-not $sig -or -not $zip) { Write-Error "No signed updater bundle. Is TAURI_SIGNING_PRIVATE_KEY set in the repo secrets?" }
+          Copy-Item $zip.FullName out\
+          $ver = (Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).version
+          $base = "https://github.com/${{ github.repository }}/releases/download/${{ inputs.release_tag }}"
+          $manifest = [ordered]@{
+            version   = $ver
+            notes     = "Signed build from ${{ github.sha }}"
+            pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            platforms = @{ "windows-x86_64" = @{ signature = (Get-Content $sig.FullName -Raw).Trim(); url = "$base/$($zip.Name)" } }
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content out\latest.json -Encoding utf8
           Get-ChildItem out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

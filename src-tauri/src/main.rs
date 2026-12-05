@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use tauri::menu::{CheckMenuItem, Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_updater::UpdaterExt;
 
 /// Second launches knock on this port to wake the first one, then exit.
 const WAKE_PORT: u16 = 8788;
@@ -91,6 +92,7 @@ fn main() {
 
     let tooltip_note = note.clone();
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .on_window_event(|window, event| {
             // Close button hides to the tray; use the tray menu "Quit" to stop tracking.
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -108,6 +110,17 @@ fn main() {
                     .visible(!minimized)
                     .build()?;
             }
+
+            // Update check: once per launch, quiet. A signed build replaces this install and the
+            // installer restarts the app. Anything that fails here (offline, no release yet) is
+            // ignored, and the next launch tries again.
+            let updater_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                let Ok(updater) = updater_handle.updater() else { return };
+                if let Ok(Some(update)) = updater.check().await {
+                    let _ = update.download_and_install(|_, _| {}, || {}).await;
+                }
+            });
 
             if let Some(wake) = wake {
                 let handle = app.handle().clone();
