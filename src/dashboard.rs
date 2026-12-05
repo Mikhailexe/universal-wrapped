@@ -207,6 +207,9 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
         // What Windows says about every media session right now. The only way to tell a browser
         // that publishes nothing from one that publishes the wrong thing.
         "/api/media" => {
+            // The server answers on a fresh thread per request, and the media API needs COM on the
+            // thread that calls it. Without this the probe fails here while the tracker works.
+            crate::nowplaying::init();
             let (lines, error) = match crate::nowplaying::probe() {
                 Ok(lines) => (lines, None),
                 Err(e) => (Vec::new(), Some(e)),
