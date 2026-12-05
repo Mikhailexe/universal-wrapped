@@ -80,6 +80,11 @@ pub fn rfc3339_utc(ts: i64) -> String {
         .unwrap_or_default()
 }
 
+const MONTH_NAMES: [&str; 12] = [
+    "January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December",
+];
+
 pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rusqlite::Result<Recap> {
     let today = Local::now().date_naive();
     let (start, end, label) = match scope {
@@ -113,7 +118,8 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
             let (y, m) = ym.unwrap_or_else(|| (today.year(), today.month()));
             let (start, end) = month_bounds(y, m);
             let so_far = if (y, m) == (today.year(), today.month()) { ", so far" } else { "" };
-            (start, end, format!("Month {:04}-{:02} ({} to {}{})", y, m, fmt_day(start), fmt_day(end - Duration::days(1)), so_far))
+            let name = MONTH_NAMES[(m - 1) as usize];
+            (start, end, format!("{} {} ({} to {}{})", name, y, fmt_day(start), fmt_day(end - Duration::days(1)), so_far))
         }
     };
     let from_ts = local_midnight(start);

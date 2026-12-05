@@ -1,13 +1,13 @@
 import { useMemo } from "react";
 import type { Recap, Scope } from "./types";
-import { Count, Paper, Wordmark, dur, fmtN, hm, plural } from "./Print";
+import { Count, MonthStepper, Paper, Wordmark, dur, fmtN, hm, monthName, plural } from "./Print";
 
 /** Wrapped is a printed report, not a deck: one sheet you read top to bottom,
  *  with a cover, numbered sections, a ledger of the four sources and a colophon.
  *  The rule from the Stats page holds here too: a source with nothing in the
  *  period prints "no data" in words, never a zero. */
 
-const TABS: [Scope, string][] = [["week", "This week"], ["lastweek", "Last week"], ["month", "This month"], ["year", "This year"]];
+const TABS: [Scope, string][] = [["week", "This week"], ["lastweek", "Last week"], ["month", "Month"], ["year", "This year"]];
 const WORD: Record<Scope, string> = { week: "This week", lastweek: "Last week", month: "This month", year: "This year" };
 
 function Rank({ rows, fmt, limit = 5 }: { rows: { name: string; sub?: string; value: number }[]; fmt: (v: number) => string; limit?: number }) {
@@ -37,17 +37,19 @@ function Rank({ rows, fmt, limit = 5 }: { rows: { name: string; sub?: string; va
 }
 
 export default function Wrapped({
-  data, err, scope, setScope, go,
+  data, err, scope, setScope, month, setMonth, go,
 }: {
   data: Recap | null;
   err: string;
   scope: Scope;
   setScope: (s: Scope) => void;
+  month: string;
+  setMonth: (m: string) => void;
   go: (v: "stats" | "dashboard" | "wrapped" | "data") => void;
 }) {
   const d = data;
   const label = d?.label ?? "loading";
-  const word = WORD[scope];
+  const word = scope === "month" ? monthName(month) : WORD[scope];
   const short = word.toLowerCase();
 
   const missing = useMemo(() => {
@@ -253,6 +255,7 @@ export default function Wrapped({
               <button key={s} className={s === scope ? "on" : ""} onClick={() => setScope(s)} aria-pressed={s === scope}>{l}</button>
             ))}
           </div>
+          {scope === "month" && <MonthStepper month={month} setMonth={setMonth} />}
           <p style={{ margin: "18px 0 0", fontSize: 11.5, lineHeight: 1.55, color: "var(--faint)" }}>
             The cover prints the four totals; the sections print what is behind them; the ledger prints what each source can and cannot
             answer. Nothing is estimated and nothing is scaled up to look fuller than it is.

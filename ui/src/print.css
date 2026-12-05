@@ -500,3 +500,7 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 .p-ledger th:nth-child(4), .p-ledger td:nth-child(4) { width: 16%; }
 .p-ledger td.n { padding-right: 26px; }
 .p-ledger th:nth-child(3), .p-ledger td:nth-child(3) { padding-right: 18px; }
+
+/* the month picker under the period chips */
+.p-month { display: flex; align-items: center; gap: 10px; margin-top: 13px; }
+.p-month .p-btn { padding: 3px 7px 2px; font-size: 10px; letter-spacing: 0.06em; }

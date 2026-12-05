@@ -1,9 +1,9 @@
 import type { Recap, Scope } from "./types";
-import { Count, Paper, Wordmark, ago, dur, fmtN, hm, plural } from "./Print";
+import { Count, MonthStepper, Paper, Wordmark, ago, dur, fmtN, hm, plural } from "./Print";
 
 type Site = { host: string; name: string; color: string; today_minutes: number; week_minutes: number; has_icon?: boolean };
 
-const TABS: [Scope, string][] = [["week", "This week"], ["lastweek", "Last week"], ["month", "This month"], ["year", "This year"]];
+const TABS: [Scope, string][] = [["week", "This week"], ["lastweek", "Last week"], ["month", "Month"], ["year", "This year"]];
 
 /** Rows with a printed dot-screen bar. The bar's dot radius carries the value,
  *  so a short bar still reads as a quantity rather than a texture. */
@@ -35,12 +35,14 @@ function Rows({ items, fmt, limit = 6 }: { items: { name: string; value: number 
 }
 
 export default function Dashboard({
-  data, err, scope, setScope, sites, go,
+  data, err, scope, setScope, month, setMonth, sites, go,
 }: {
   data: Recap | null;
   err: string;
   scope: Scope;
   setScope: (s: Scope) => void;
+  month: string;
+  setMonth: (m: string) => void;
   sites: Site[];
   go: (v: "stats" | "dashboard" | "wrapped" | "data") => void;
 }) {
@@ -64,6 +66,7 @@ export default function Dashboard({
               <button key={s} className={s === scope ? "on" : ""} onClick={() => setScope(s)} aria-pressed={s === scope}>{l}</button>
             ))}
           </div>
+          {scope === "month" && <MonthStepper month={month} setMonth={setMonth} />}
           <p style={{ margin: "18px 0 0", fontSize: 11.5, lineHeight: 1.55, color: "var(--faint)" }}>
             Nothing here is estimated. Time the tracker was off is missing, not zero, and every row says which source it came from.
           </p>

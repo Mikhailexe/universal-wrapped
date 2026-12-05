@@ -128,3 +128,30 @@ export function Paper({ view, go, children, src }: { view: View; go: (v: View) =
     </div>
   );
 }
+
+/** A month picker for the printed report: two hairline arrows around the month
+ *  name. Stepping is bounded at the current month, because a month that has not
+ *  happened holds no record. */
+export function MonthStepper({ month, setMonth }: { month: string; setMonth: (m: string) => void }) {
+  const [y, m] = month.split("-").map(Number);
+  const label = new Date(y, m - 1, 1).toLocaleDateString("en-GB", { month: "long", year: "numeric" });
+  const now = new Date();
+  const atNow = y > now.getFullYear() || (y === now.getFullYear() && m >= now.getMonth() + 1);
+  const shift = (d: number) => {
+    const dt = new Date(y, m - 1 + d, 1);
+    setMonth(`${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}`);
+  };
+  return (
+    <div className="p-month">
+      <button className="p-btn p-btn-sm" onClick={() => shift(-1)} aria-label="Previous month">&#8592;</button>
+      <span className="p-lb" style={{ letterSpacing: "0.14em" }}>{label}</span>
+      <button className="p-btn p-btn-sm" disabled={atNow} onClick={() => shift(1)} aria-label="Next month">&#8594;</button>
+    </div>
+  );
+}
+
+/** "November" for a YYYY-MM, for the Wrapped cover. */
+export function monthName(month: string): string {
+  const [y, m] = month.split("-").map(Number);
+  return new Date(y, m - 1, 1).toLocaleDateString("en-GB", { month: "long" });
+}
