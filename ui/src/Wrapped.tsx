@@ -399,7 +399,7 @@ export default function Wrapped({
         <p><span className="p-lb">Listening</span>{t("wrap.footListening")}</p>
         <p><span className="p-lb">Watching</span>{t("wrap.footWatching")}</p>
         <p><span className="p-lb">Committing</span>{t("wrap.footCommitting")}</p>
-        <p><span className="p-lb">Rows in database</span>{tf("wrap.rowsLine", { s: fmtN(d.db.samples), c: fmtN(d.db.github_commits), p: fmtN(d.db.spotify_plays), v: fmtN(d.db.youtube_watches) })}</p>
+        <p><span className="p-lb">Rows in database</span>{tf("wrap.rowsLine", { s: counted(d.db.samples, ["sample", "samples"], ["عينة واحدة", "عينتين", "عينات", "عينة"]), c: counted(d.db.github_commits, COMMITS, AR_COMMITS), p: counted(d.db.spotify_plays, PLAYS, AR_PLAYS), v: counted(d.db.youtube_watches, VIDEOS, AR_VIDEOS) })}</p>
         <p><span className="p-lb">Not available from these sources</span>{t("wrap.notAvailableTail")}</p>
       </div>
 

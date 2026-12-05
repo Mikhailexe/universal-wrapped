@@ -98,7 +98,7 @@ code { overflow-wrap: anywhere; }
 
 /* ---------- type ---------- */
 .p-lb {
-  font-family: "Space Mono", ui-monospace, monospace;
+  font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace;
   font-size: 9.5px;
   letter-spacing: 0.18em;
   text-transform: uppercase;
@@ -106,7 +106,7 @@ code { overflow-wrap: anywhere; }
 }
 .p-lb-2 { color: var(--faint); letter-spacing: 0.14em; }
 .p-disp {
-  font-family: Fraunces, Georgia, serif;
+  font-family: Fraunces, "Aref Ruqaa", Georgia, serif;
   font-weight: 500;
   font-size: clamp(52px, 7vw, 88px);
   line-height: 0.9;
@@ -114,7 +114,7 @@ code { overflow-wrap: anywhere; }
   margin: 10px 0 0;
 }
 .p-ital {
-  font-family: Fraunces, Georgia, serif;
+  font-family: Fraunces, "Aref Ruqaa", Georgia, serif;
   font-style: italic;
   font-size: 22px;
   line-height: 1.2;
@@ -122,7 +122,7 @@ code { overflow-wrap: anywhere; }
   margin: 9px 0 0;
 }
 .p-num { font-variant-numeric: tabular-nums; letter-spacing: -0.02em; }
-.p-mono { font-family: "Space Mono", ui-monospace, monospace; }
+.p-mono { font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace; }
 
 /* ---------- top bar ---------- */
 .p-top {
@@ -136,7 +136,7 @@ code { overflow-wrap: anywhere; }
   flex-wrap: wrap;
 }
 .p-mark {
-  font-family: Fraunces, Georgia, serif;
+  font-family: Fraunces, "Aref Ruqaa", Georgia, serif;
   font-size: 15px;
   letter-spacing: -0.01em;
   color: var(--ink);
@@ -147,7 +147,7 @@ code { overflow-wrap: anywhere; }
   border: 0;
   padding: 0;
   cursor: pointer;
-  font-family: "Space Mono", ui-monospace, monospace;
+  font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace;
   text-transform: uppercase;
   color: var(--faint);
 }
@@ -190,7 +190,7 @@ code { overflow-wrap: anywhere; }
 /* ---------- key/value rows with dotted leaders ---------- */
 .p-kv { display: flex; align-items: baseline; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--l1); }
 .p-kv .k {
-  font-family: "Space Mono", ui-monospace, monospace;
+  font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace;
   font-size: 9.5px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -199,15 +199,15 @@ code { overflow-wrap: anywhere; }
 }
 .p-kv .lead { flex: 1; min-width: 18px; border-bottom: 1px dotted var(--l3); transform: translateY(-3px); }
 .p-kv .v { font-size: 16px; white-space: nowrap; }
-.p-kv .v small { font-size: 10px; color: var(--faint); margin-left: 5px; letter-spacing: 0.04em; }
+.p-kv .v small { font-size: 10px; color: var(--faint); margin-inline-start: 5px; letter-spacing: 0.04em; }
 .p-kvrow { padding: 8px 0; border-bottom: 1px solid var(--l1); }
 .p-kvrow .p-kv { border-bottom: 0; padding: 0; }
 .p-kvrow .note { font-size: 11px; color: var(--faint); margin-top: 3px; }
 
 /* ---------- hero number ---------- */
 .p-hero { display: flex; align-items: baseline; gap: 10px; padding: 2px 0 10px; border-bottom: 1px solid var(--l1); }
-.p-hero b { font-family: Fraunces, Georgia, serif; font-weight: 500; font-size: clamp(46px, 5.6vw, 70px); line-height: 0.95; letter-spacing: -0.03em; }
-.p-hero span { font-family: "Space Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--mut); }
+.p-hero b { font-family: Fraunces, "Aref Ruqaa", Georgia, serif; font-weight: 500; font-size: clamp(46px, 5.6vw, 70px); line-height: 0.95; letter-spacing: -0.03em; }
+.p-hero span { font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace; font-size: 10px; letter-spacing: 0.16em; text-transform: uppercase; color: var(--mut); }
 .p-hero em { margin-left: auto; font-style: normal; font-size: 11px; color: var(--faint); text-align: right; max-width: 46%; }
 
 /* ---------- halftone ---------- */
@@ -222,7 +222,7 @@ code { overflow-wrap: anywhere; }
 .p-tbl tr { border-bottom: 1px solid var(--l1); }
 .p-tbl tr:last-child { border-bottom: 0; }
 .p-tbl td { padding: 7px 0 8px; vertical-align: baseline; }
-.p-tbl .pos { width: 26px; font-family: "Space Mono", ui-monospace, monospace; font-size: 9.5px; color: var(--faint); }
+.p-tbl .pos { width: 26px; font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace; font-size: 9.5px; color: var(--faint); }
 .p-tbl .nm { font-size: 14px; letter-spacing: -0.005em; }
 .p-tbl .nm span { color: var(--faint); font-size: 12px; margin-left: 8px; }
 .p-tbl .v { text-align: right; white-space: nowrap; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -264,13 +264,13 @@ code { overflow-wrap: anywhere; }
 .p-rc { display: flex; align-items: baseline; gap: 9px; padding: 6px 0; border-bottom: 1px solid var(--l1); font-size: 12.5px; }
 .p-rc b { font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 46%; }
 .p-rc .lead { flex: 1; min-width: 12px; border-bottom: 1px dotted var(--l3); transform: translateY(-3px); }
-.p-rc em { font-style: normal; font-family: "Space Mono", ui-monospace, monospace; font-size: 9px; letter-spacing: 0.1em; color: var(--faint); white-space: nowrap; }
+.p-rc em { font-style: normal; font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace; font-size: 9px; letter-spacing: 0.1em; color: var(--faint); white-space: nowrap; }
 
 /* ---------- notices ---------- */
 .p-note { border: 1px solid var(--l2); padding: 10px 12px; margin-top: 12px; font-size: 12px; color: var(--ink-2); }
 .p-note b { color: var(--ink); font-weight: 500; }
 .p-empty { font-size: 12.5px; color: var(--mut); padding: 6px 0; }
-.p-empty code { font-family: "Space Mono", ui-monospace, monospace; font-size: 11px; color: var(--ink-2); }
+.p-empty code { font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace; font-size: 11px; color: var(--ink-2); }
 
 /* ---------- columns + footnotes ---------- */
 .p-wide { margin: 30px 30px 0; }
@@ -289,7 +289,7 @@ code { overflow-wrap: anywhere; }
 
 /* Giant faint wordmark, cropped by the page edge. */
 .p-wordmark {
-  font-family: Fraunces, Georgia, serif;
+  font-family: Fraunces, "Aref Ruqaa", Georgia, serif;
   font-size: clamp(96px, 10.4vw, 168px);
   line-height: 0.72;
   letter-spacing: -0.05em;
@@ -332,7 +332,7 @@ code { overflow-wrap: anywhere; }
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-family: "Space Mono", ui-monospace, monospace;
+  font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace;
   font-size: 9px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -385,7 +385,7 @@ html[data-theme] body { background: var(--paper); background-image: none; }
   max-width: 62ch;
 }
 .p-drop::first-letter {
-  font-family: Fraunces, Georgia, serif;
+  font-family: Fraunces, "Aref Ruqaa", Georgia, serif;
   font-weight: 500;
   font-size: 3.1em;
   line-height: 0.78;
@@ -398,7 +398,7 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 .p-quote { margin: 20px 0 4px; padding: 15px 0 13px; border-top: 1px solid var(--l2); border-bottom: 1px solid var(--l2); }
 .p-quote q {
   display: block;
-  font-family: Fraunces, Georgia, serif;
+  font-family: Fraunces, "Aref Ruqaa", Georgia, serif;
   font-style: italic;
   font-weight: 400;
   font-size: clamp(24px, 2.5vw, 32px);
@@ -411,7 +411,7 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 
 /* printed form controls: hairlines, square corners, no fills */
 .p-btn {
-  font-family: "Space Mono", ui-monospace, monospace;
+  font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace;
   font-size: 9.5px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -431,7 +431,7 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 .p-btn-acc:disabled { color: var(--faint); border-color: var(--l1); background: none; }
 
 .p-in, .p-sel {
-  font-family: "Space Grotesk", system-ui, sans-serif;
+  font-family: "Space Grotesk", "UW Arabic Text", system-ui, sans-serif;
   font-size: 13px;
   color: var(--ink);
   background: none;
@@ -448,13 +448,13 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 .p-sel option { background: var(--paper); color: var(--ink); }
 .p-formrow { display: flex; gap: 9px; align-items: center; flex-wrap: wrap; margin-top: 10px; }
 
-.p-msg { font-family: "Space Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: 0.06em; line-height: 1.5; margin-top: 9px; color: var(--ink-2); }
+.p-msg { font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace; font-size: 10px; letter-spacing: 0.06em; line-height: 1.5; margin-top: 9px; color: var(--ink-2); }
 .p-msg.bad { color: var(--acc); }
 
 /* a bordered plate, the printed equivalent of a panel */
 .p-plate { border: 1px solid var(--l2); padding: 13px 14px 14px; }
 .p-plate + .p-plate { margin-top: 0; }
-.p-plate h3 { margin: 0 0 5px; font-family: "Space Grotesk", system-ui, sans-serif; font-size: 15px; font-weight: 500; letter-spacing: -0.01em; }
+.p-plate h3 { margin: 0 0 5px; font-family: "Space Grotesk", "UW Arabic Text", system-ui, sans-serif; font-size: 15px; font-weight: 500; letter-spacing: -0.01em; }
 .p-plate p { margin: 0 0 8px; font-size: 11.5px; line-height: 1.55; color: var(--faint); }
 .p-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px 18px; }
 .p-grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 16px 18px; }
@@ -463,7 +463,7 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 .p-listrow { display: flex; align-items: center; gap: 11px; padding: 9px 0; border-bottom: 1px solid var(--l1); }
 .p-listrow .nm { flex: 1; min-width: 0; }
 .p-listrow .nm .t { font-size: 13.5px; }
-.p-listrow .nm .s { font-family: "Space Mono", ui-monospace, monospace; font-size: 9px; letter-spacing: 0.1em; color: var(--faint); }
+.p-listrow .nm .s { font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace; font-size: 9px; letter-spacing: 0.1em; color: var(--faint); }
 .p-swatch { width: 10px; height: 10px; flex: 0 0 10px; display: block; }
 .p-swatch-input { width: 22px; height: 18px; padding: 0; border: 1px solid var(--l2); background: none; cursor: pointer; appearance: none; -webkit-appearance: none; border-radius: 0; }
 .p-swatch-input::-webkit-color-swatch-wrapper { padding: 0; }
@@ -472,19 +472,19 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 /* the four-cell cover grid and the contents list on Wrapped */
 .p-cover-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); border-top: 1px solid var(--l2); border-left: 1px solid var(--l2); margin-top: 22px; }
 .p-cover-grid > div { border-right: 1px solid var(--l2); border-bottom: 1px solid var(--l2); padding: 12px 13px 14px; }
-.p-cover-grid b { display: block; font-family: Fraunces, Georgia, serif; font-weight: 500; font-size: 30px; line-height: 1; letter-spacing: -0.03em; margin-top: 7px; font-variant-numeric: tabular-nums; }
-.p-cover-grid b small { font-family: "Space Mono", ui-monospace, monospace; font-size: 10px; letter-spacing: 0; margin-left: 3px; color: var(--faint); }
-.p-cover-grid em { display: block; font-style: normal; font-family: "Space Mono", ui-monospace, monospace; font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); margin-top: 6px; }
+.p-cover-grid b { display: block; font-family: Fraunces, "Aref Ruqaa", Georgia, serif; font-weight: 500; font-size: 30px; line-height: 1; letter-spacing: -0.03em; margin-top: 7px; font-variant-numeric: tabular-nums; }
+.p-cover-grid b small { font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace; font-size: 10px; letter-spacing: 0; margin-inline-start: 3px; color: var(--faint); }
+.p-cover-grid em { display: block; font-style: normal; font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace; font-size: 9px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); margin-top: 6px; }
 
 .p-contents { list-style: none; margin: 18px 0 0; padding: 0; max-width: 620px; }
 .p-contents li { display: flex; align-items: baseline; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--l1); font-size: 13px; }
-.p-contents .f { font-family: "Space Mono", ui-monospace, monospace; font-size: 9.5px; color: var(--faint); width: 22px; flex: 0 0 22px; }
+.p-contents .f { font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace; font-size: 9.5px; color: var(--faint); width: 22px; flex: 0 0 22px; }
 .p-contents .lead { flex: 1; min-width: 18px; border-bottom: 1px dotted var(--l3); transform: translateY(-3px); }
 .p-contents .v { font-variant-numeric: tabular-nums; white-space: nowrap; }
 
 /* the cover title: two lines, the second in italic */
 .p-cover-title {
-  font-family: Fraunces, Georgia, serif;
+  font-family: Fraunces, "Aref Ruqaa", Georgia, serif;
   font-weight: 500;
   font-size: clamp(58px, 9vw, 116px);
   line-height: 0.86;
@@ -497,7 +497,7 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 .p-ledger { width: 100%; border-collapse: collapse; margin-top: 4px; }
 .p-ledger th {
   text-align: left;
-  font-family: "Space Mono", ui-monospace, monospace;
+  font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace;
   font-size: 9px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
@@ -539,7 +539,7 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 /* ---------- Arabic ----------
    Direction and language go on <html>; these rules only undo what a Latin sheet does to Arabic:
    the tracked-out capitals, the serif display face, and the boxes that must stay Latin. */
-html[dir="rtl"] body { font-family: "UW Arabic Text", "Space Grotesk", system-ui, sans-serif; }
+html[dir="rtl"] body { font-family: "UW Arabic Text", "Space Grotesk", "UW Arabic Text", system-ui, sans-serif; }
 html[dir="rtl"] .p-disp,
 html[dir="rtl"] .p-cover-title {
   font-family: "Aref Ruqaa", "Fraunces", Georgia, serif; font-weight: 400;
@@ -584,3 +584,16 @@ html[dir="rtl"] .p-nav button {
 }
 html[dir="rtl"] .p-top { gap: 20px; }
 html[dir="rtl"] .p-top .t-pill { letter-spacing: 0; line-height: 1.5; padding-block: 3px; }
+
+/* Tracking is a Latin device: a letter-spaced Arabic word falls apart into loose letters, because
+   the gap lands between joined glyphs. Arabic takes none, and the tracked capitals of the furniture
+   get theirs back by name. */
+html[dir="rtl"] * { letter-spacing: normal; }
+html[dir="rtl"] .p-mark,
+html[dir="rtl"] .t-pill,
+html[dir="rtl"] .p-mono,
+html[dir="rtl"] code,
+html[dir="rtl"] .p-mast .p-lb,
+html[dir="rtl"] .p-foot .p-lb,
+html[dir="rtl"] .p-ledger th,
+html[dir="rtl"] .p-contents .f { letter-spacing: 0.14em; }

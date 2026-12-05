@@ -152,8 +152,15 @@ export function hm(secs: number): string {
 }
 
 export function ago(ts: number): string {
-  if (!ts) return "never";
+  if (!ts) return locale() === "ar" ? "ولا مرة" : "never";
   const s = Math.max(0, Date.now() / 1000 - ts);
+  if (locale() === "ar") {
+    const noun = (n: number, one: string, two: string, few: string, many: string) =>
+      n === 1 ? one : n === 2 ? two : n >= 3 && n <= 10 ? `${n} ${few}` : `${n} ${many}`;
+    if (s < 3600) return `من ${noun(Math.max(1, Math.round(s / 60)), "دقيقة", "دقيقتين", "دقايق", "دقيقة")}`;
+    if (s < 86400) return `من ${noun(Math.round(s / 3600), "ساعة", "ساعتين", "ساعات", "ساعة")}`;
+    return `من ${noun(Math.round(s / 86400), "يوم", "يومين", "أيام", "يوم")}`;
+  }
   if (s < 3600) return `${Math.max(1, Math.round(s / 60))} min ago`;
   if (s < 86400) return `${Math.round(s / 3600)} hr ago`;
   return `${Math.round(s / 86400)} d ago`;
