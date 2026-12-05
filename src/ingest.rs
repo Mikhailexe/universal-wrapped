@@ -161,7 +161,14 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
             let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
             rows.flatten().collect()
         };
-        for t in ["samples", "github_events", "github_commits", "github_repos", "github_repo_languages", "youtube_watches", "spotify_plays"] {
+        // Every table the app writes, not only the ones the tracker and the three imports fill: a
+        // merged file that loses the websites, the names he gave them or the GitHub sync marker is
+        // a file that lies about what it holds.
+        for t in [
+            "samples", "github_events", "github_commits", "github_repos", "github_repo_languages",
+            "github_sync", "youtube_watches", "spotify_plays",
+            "web_visits", "web_sites", "web_icons", "web_hidden", "app_names",
+        ] {
             if !tables.iter().any(|x| x == t) {
                 continue;
             }
@@ -173,7 +180,15 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
             };
             let (new_cols, old_cols) = (cols("main"), cols("old"));
             let before: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM main.{}", t), [], |r| r.get(0)).unwrap_or(0);
-            let shared: Vec<String> = new_cols.iter().filter(|c| old_cols.contains(c) && c.as_str() != "id").cloned().collect();
+            // `samples` is the one table with a surrogate id, and it is deduped by its own key
+            // below. Every other table keeps its primary key: dropping it would bring the rows in
+            // a second time under a null id, because SQLite does not treat a TEXT PRIMARY KEY as
+            // NOT NULL.
+            let shared: Vec<String> = new_cols
+                .iter()
+                .filter(|c| old_cols.contains(c) && !(t == "samples" && c.as_str() == "id"))
+                .cloned()
+                .collect();
             if shared.is_empty() {
                 continue;
             }
@@ -267,5 +282,53 @@ mod tests {
         assert_eq!(again["ok"], serde_json::json!(true));
         let rows2: i64 = target.query_row("SELECT COUNT(*) FROM samples", [], |r| r.get(0)).unwrap();
         assert_eq!(rows2, rows);
+    }
+
+    /// A merge has to leave one file holding everything the app writes. The seven tables the
+    /// tracker and the imports fill are not all of it: the websites, the names he gave them and the
+    /// GitHub sync marker are part of the record, and a merge that drops them makes a synced
+    /// database read as never synced.
+    #[test]
+    fn merge_copies_every_table_the_app_writes() {
+        let a = tmp("target-all");
+        let b = tmp("other-all");
+        let target = crate::db::open(a.to_str().unwrap()).unwrap();
+        let other = crate::db::open(b.to_str().unwrap()).unwrap();
+        other.execute("INSERT INTO github_events (id, kind, repo, created_at, week) VALUES ('e1','PushEvent','me/r','2026-11-01T10:00:00Z','2026-W44')", []).unwrap();
+        other.execute("INSERT INTO github_commits (repo, sha, committed_at, week, message) VALUES ('me/r','abc','2026-11-01T10:00:00Z','2026-W44','m')", []).unwrap();
+        other.execute("INSERT INTO github_repos (full_name, private, fork, language, stargazers, pushed_at) VALUES ('me/r',0,0,'Rust',0,'2026-11-01T10:00:00Z')", []).unwrap();
+        other.execute("INSERT INTO github_repo_languages (repo, language, bytes) VALUES ('me/r','Rust',100)", []).unwrap();
+        other.execute("INSERT INTO github_sync (id, username, synced_at, mode) VALUES (1,'mikhail','2026-11-01T10:00:00Z','token')", []).unwrap();
+        other.execute("INSERT INTO youtube_watches (video_id, watched_at, title, channel, week) VALUES ('v1','2026-11-01T10:00:00Z','t','c','2026-W44')", []).unwrap();
+        other.execute("INSERT INTO spotify_plays (ended_at, artist, track, album, ms_played, week) VALUES ('2026-11-01T10:00:00Z','a','t','al',1000,'2026-W44')", []).unwrap();
+        other.execute("INSERT INTO web_visits (minute, host, url, title) VALUES (1000,'x.com','https://x.com','x')", []).unwrap();
+        other.execute("INSERT INTO web_sites (host, name, color, created_at) VALUES ('x.com','X','#000','2026-11-01T10:00:00Z')", []).unwrap();
+        other.execute("INSERT INTO web_icons (host, bytes, mime, fetched_at) VALUES ('x.com', x'00', 'image/png','2026-11-01T10:00:00Z')", []).unwrap();
+        other.execute("INSERT INTO web_hidden (host, created_at) VALUES ('y.com','2026-11-01T10:00:00Z')", []).unwrap();
+        other.execute("INSERT INTO app_names (app, name, created_at) VALUES ('code.exe','VS Code','2026-11-01T10:00:00Z')", []).unwrap();
+
+        let tables = [
+            "github_events", "github_commits", "github_repos", "github_repo_languages", "github_sync",
+            "youtube_watches", "spotify_plays", "web_visits", "web_sites", "web_icons", "web_hidden",
+            "app_names",
+        ];
+        let out = merge_other(&target, b.to_str().unwrap());
+        assert_eq!(out["ok"], serde_json::json!(true), "{}", out);
+        for t in tables {
+            let n: i64 = target.query_row(&format!("SELECT COUNT(*) FROM {}", t), [], |r| r.get(0)).unwrap();
+            assert_eq!(n, 1, "{} should arrive with its one row", t);
+        }
+        let who: String = target.query_row("SELECT username FROM github_sync WHERE id = 1", [], |r| r.get(0)).unwrap();
+        assert_eq!(who, "mikhail", "the sync marker says who synced");
+        let eid: String = target.query_row("SELECT id FROM github_events", [], |r| r.get(0)).unwrap();
+        assert_eq!(eid, "e1", "a text primary key comes across, or the row could not be recognised again");
+
+        // The same file again adds nothing anywhere, and does not duplicate the text-keyed rows.
+        let again = merge_other(&target, b.to_str().unwrap());
+        assert_eq!(again["ok"], serde_json::json!(true), "{}", again);
+        for t in tables {
+            let n: i64 = target.query_row(&format!("SELECT COUNT(*) FROM {}", t), [], |r| r.get(0)).unwrap();
+            assert_eq!(n, 1, "{} must not gain a second copy", t);
+        }
     }
 }
