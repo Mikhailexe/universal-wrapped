@@ -238,6 +238,88 @@ fn kpi(label: &str, value: Option<i64>, kind: &str, note: Option<String>) -> Val
     json!({"label": label, "value": value, "kind": kind, "note": note})
 }
 
+/// First and last instant stored for a source, in unix seconds. None means nothing is stored.
+fn source_range_ts(conn: &Connection, src: Source) -> (Option<i64>, Option<i64>) {
+    let parse = |s: Option<String>| -> Option<i64> {
+        s.and_then(|v| DateTime::parse_from_rfc3339(&v).ok()).map(|d| d.timestamp())
+    };
+    match src {
+        Source::Screen => conn
+            .query_row("SELECT MIN(ts), MAX(ts) FROM samples", [], |r| {
+                Ok((r.get::<_, Option<i64>>(0)?, r.get::<_, Option<i64>>(1)?))
+            })
+            .unwrap_or((None, None)),
+        Source::Spotify => conn
+            .query_row("SELECT MIN(ended_at), MAX(ended_at) FROM spotify_plays", [], |r| {
+                Ok((parse(r.get(0)?), parse(r.get(1)?)))
+            })
+            .unwrap_or((None, None)),
+        Source::Youtube => conn
+            .query_row("SELECT MIN(watched_at), MAX(watched_at) FROM youtube_watches", [], |r| {
+                Ok((parse(r.get(0)?), parse(r.get(1)?)))
+            })
+            .unwrap_or((None, None)),
+        Source::Github => conn
+            .query_row("SELECT MIN(committed_at), MAX(committed_at) FROM github_commits", [], |r| {
+                Ok((parse(r.get(0)?), parse(r.get(1)?)))
+            })
+            .unwrap_or((None, None)),
+    }
+}
+
+fn row_count(conn: &Connection, src: Source) -> i64 {
+    let table = match src {
+        Source::Screen => "samples",
+        Source::Spotify => "spotify_plays",
+        Source::Youtube => "youtube_watches",
+        Source::Github => "github_commits",
+    };
+    conn.query_row(&format!("SELECT COUNT(*) FROM {}", table), [], |r| r.get(0)).unwrap_or(0)
+}
+
+/// How much of the period the tracker actually recorded. A minute counts as covered when at least
+/// one sample falls in it. Days before the first sample are left out of the denominator: the
+/// question is "of the time this PC was being tracked, how much did we see", never "was it off".
+fn coverage_json(conn: &Connection, from_ts: i64, to_ts: i64, first_ts: Option<i64>) -> Value {
+    let Some(first) = first_ts else { return Value::Null };
+    let start = from_ts.max(first);
+    let end = to_ts.min(Local::now().timestamp() + 1);
+    if end <= start {
+        return Value::Null;
+    }
+    let mut per_day: Vec<(String, i64)> = Vec::new();
+    if let Ok(mut st) = conn.prepare(
+        "SELECT date(ts, 'unixepoch', 'localtime') AS d, COUNT(DISTINCT ts / 60) AS m \
+         FROM samples WHERE ts >= ?1 AND ts < ?2 GROUP BY d ORDER BY d",
+    ) {
+        if let Ok(rows) = st.query_map(params![start, end], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
+            for row in rows.flatten() {
+                per_day.push(row);
+            }
+        }
+    }
+    let minutes: i64 = per_day.iter().map(|(_, m)| *m).sum();
+    // Share of the time that has actually passed in this period, not of a full calendar day:
+    // "today" at noon should not be judged against 24 hours.
+    let days_in_period = ((end - start + 86_399) / 86_400).max(1);
+    let expected = ((end - start) / 60).max(1);
+    // A year of days would bloat the page: keep the newest 90 and say so.
+    let truncated = per_day.len() > 90;
+    if truncated {
+        per_day = per_day.split_off(per_day.len() - 90);
+    }
+    json!({
+        "since": rfc3339_utc(first),
+        "days": per_day.iter().map(|(d, m)| json!({"date": d, "minutes": m})).collect::<Vec<_>>(),
+        "minutes_covered": minutes,
+        "days_covered": per_day.len() as i64,
+        "days_in_period": days_in_period,
+        "expected_minutes": expected,
+        "pct": if expected > 0 { ((minutes as f64) * 1000.0 / expected as f64).round() / 10.0 } else { 0.0 },
+        "truncated": truncated,
+    })
+}
+
 pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value, String> {
     let src = Source::parse(source)?;
     let (from_ts, to_ts, label) = period_bounds(period)?;
@@ -313,6 +395,39 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
             kpi("Daily average", if active_days > 0 { Some(total_w * 1000 / active_days) } else { None }, "ms", Some("per active day".into())),
             kpi("Peak hour", peak, "hour", Some("most active".into())),
         ],
+    };
+
+    // Missing data is never shown as zero. Three cases: nothing imported at all, data stored but
+    // none of it inside this period, or real numbers (where a zero is a fact).
+    let total_rows = row_count(conn, src);
+    let (first_ts, last_ts) = source_range_ts(conn, src);
+    let state = if total_rows == 0 {
+        "nothing_imported"
+    } else if !evs.is_empty() || period == "all" {
+        "ok"
+    } else {
+        match (first_ts, last_ts) {
+            (Some(f), Some(l)) if to_ts > f && from_ts < l + 1 => "ok",
+            _ => "outside_range",
+        }
+    };
+    let mut kpis = kpis;
+    if state != "ok" {
+        let why = if state == "nothing_imported" {
+            "nothing imported for this source yet".to_string()
+        } else {
+            let short = |t: Option<i64>| t.map(|v| rfc3339_utc(v).chars().take(10).collect::<String>()).unwrap_or_default();
+            format!("no data in this period; the data covers {} to {}", short(first_ts), short(last_ts))
+        };
+        for k in kpis.iter_mut() {
+            k["value"] = json!(null);
+            k["note"] = json!(why);
+        }
+    }
+    let coverage = if matches!(src, Source::Screen) && total_rows > 0 {
+        coverage_json(conn, from_ts, to_ts, first_ts)
+    } else {
+        Value::Null
     };
 
     let mut tabs: Vec<Value> = Vec::new();
@@ -392,15 +507,6 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
         ),
     };
 
-    let table = match source {
-        "spotify" => "spotify_plays",
-        "youtube" => "youtube_watches",
-        "github" => "github_commits",
-        _ => "samples",
-    };
-    let total_rows: i64 = conn
-        .query_row(&format!("SELECT COUNT(*) FROM {}", table), [], |r| r.get(0))
-        .unwrap_or(0);
     let db_path = conn
         .path()
         .map(|p| std::fs::canonicalize(p).map(|c| c.to_string_lossy().trim_start_matches(r"\\?\").to_string()).unwrap_or_else(|_| p.to_string()))
@@ -408,6 +514,9 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
     Ok(json!({
         "db": { "path": db_path, "total_rows": total_rows },
         "source": source, "period": period, "label": label,
+        "state": state,
+        "range": { "first": first_ts.map(rfc3339_utc), "last": last_ts.map(rfc3339_utc) },
+        "coverage": coverage,
         "value_kind": src.value_kind(),
         "kpis": kpis,
         "tabs": tabs,
@@ -486,7 +595,7 @@ mod tests {
     }
 
     #[test]
-    fn empty_db_gives_zeroes_for_every_source() {
+    fn empty_db_shows_no_numbers() {
         let c = mem();
         for s in ["spotify", "youtube", "github", "screen"] {
             let v = stats_json(&c, s, "week").unwrap();
@@ -495,6 +604,58 @@ mod tests {
         }
         assert!(stats_json(&c, "spotify", "nope").is_err());
         assert!(stats_json(&c, "nope", "week").is_err());
+    }
+
+    #[test]
+    fn nothing_imported_is_not_a_row_of_zeroes() {
+        let c = mem();
+        for s in ["spotify", "youtube", "github", "screen"] {
+            let v = stats_json(&c, s, "week").unwrap();
+            assert_eq!(v["state"], "nothing_imported", "{}", s);
+            for k in v["kpis"].as_array().unwrap() {
+                assert!(k["value"].is_null(), "{} shows a number: {}", s, k);
+            }
+            assert!(v["range"]["first"].is_null());
+            assert!(v["coverage"].is_null());
+        }
+    }
+
+    #[test]
+    fn data_outside_the_period_is_not_a_zero() {
+        let c = mem();
+        c.execute(
+            "INSERT INTO spotify_plays (ended_at, artist, track, album, ms_played, week, source) VALUES ('2025-03-02T20:00:00Z','A','x','al',60000,'2025-W09','export')",
+            [],
+        )
+        .unwrap();
+        let v = stats_json(&c, "spotify", "today").unwrap();
+        assert_eq!(v["state"], "outside_range");
+        assert!(v["kpis"][1]["value"].is_null(), "plays must not read as 0");
+        assert_eq!(v["range"]["first"], "2025-03-02T20:00:00Z");
+        // the same data in a period that contains it is a real number again
+        let v = stats_json(&c, "spotify", "all").unwrap();
+        assert_eq!(v["state"], "ok");
+        assert_eq!(v["kpis"][1]["value"], 1);
+    }
+
+    #[test]
+    fn coverage_counts_only_the_minutes_the_tracker_ran() {
+        let c = mem();
+        let now = Local::now().timestamp();
+        for i in 0..12 {
+            db::insert_sample(&c, now - 60 + i * 5, "a.exe", "t").unwrap();
+        }
+        let v = stats_json(&c, "screen", "today").unwrap();
+        let cov = &v["coverage"];
+        assert!(!cov.is_null(), "screen page must report coverage");
+        assert_eq!(cov["days_covered"], 1);
+        assert!(cov["minutes_covered"].as_i64().unwrap() >= 1);
+        let pct = cov["pct"].as_f64().unwrap();
+        assert!(pct > 0.0 && pct < 100.0, "pct {}", pct);
+        assert!(cov["since"].as_str().unwrap().starts_with("20"));
+        // other sources have no coverage block
+        let v = stats_json(&c, "spotify", "today").unwrap();
+        assert!(v["coverage"].is_null());
     }
 
     #[test]

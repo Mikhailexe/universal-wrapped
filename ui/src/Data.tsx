@@ -46,6 +46,17 @@ export default function DataView({ onBack }: { onBack: () => void }) {
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg>(null);
+  const [scope, setScope] = useState("all");
+  const [confirm, setConfirm] = useState("");
+  const [importsToo, setImportsToo] = useState(true);
+  const [delMsg, setDelMsg] = useState<Msg>(null);
+  const del = async () => {
+    setDelMsg(null);
+    const r = await post("/api/delete", JSON.stringify({ scope, confirm, imports: importsToo }), "application/json");
+    setDelMsg(r);
+    setConfirm("");
+    if (r.ok) refresh();
+  };
   const refresh = () => {
     fetch("/api/info").then((r) => r.json()).then((d) => setInfo(d.db ?? null)).catch(() => setInfo(null));
   };
@@ -84,6 +95,25 @@ export default function DataView({ onBack }: { onBack: () => void }) {
       <section className="glass d-card d-info">
         <h2>Where your data lives</h2>
         {info ? <p><code>{String(info.path)}</code><br />{Object.entries(info).filter(([k, v]) => typeof v === "number" && k !== "last_sample_ts").map(([k, v]) => `${(v as number).toLocaleString()} ${k.replace(/_/g, " ")}`).join(" · ")}<br />Everything stays on this PC.</p> : <p>Loading…</p>}
+      </section>
+      <section className="glass d-card d-danger">
+        <h2>Export or delete your data</h2>
+        <p>Everything this app collected is in the file above. Export saves all of it as one JSON file you can keep.</p>
+        <a className="d-btn" href="/api/export">Export my data (JSON)</a>
+        <p>Deleting cannot be undone. Type DELETE to unlock the button.</p>
+        <select className="d-in" value={scope} onChange={(e) => setScope(e.target.value)}>
+          <option value="all">All collected data</option>
+          <option value="screen">Screen time samples</option>
+          <option value="spotify">Spotify plays</option>
+          <option value="youtube">YouTube watches</option>
+          <option value="github">GitHub data</option>
+        </select>
+        <input className="d-in" placeholder="type DELETE" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+        <label className="d-check">
+          <input type="checkbox" checked={importsToo} onChange={(e) => setImportsToo(e.target.checked)} /> also delete the raw copies in the imports folder
+        </label>
+        <button className="d-btn d-del" disabled={confirm !== "DELETE"} onClick={del}>Delete {scope === "all" ? "everything" : scope}</button>
+        {delMsg && <div className={delMsg.ok ? "d-ok" : "d-err"}>{delMsg.text}</div>}
       </section>
     </div>
   );

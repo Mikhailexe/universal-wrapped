@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Period, RankRow, Source, Stats, Tab } from "./types";
+import TrackerPill from "./Tracker";
 import "./stats.css";
 
 const PERIODS: [Period, string][] = [
@@ -9,6 +10,8 @@ const PERIODS: [Period, string][] = [
 const SOURCES: [Source, string][] = [["spotify", "Spotify"], ["youtube", "YouTube"], ["github", "GitHub"], ["screen", "Screen time"]];
 const TITLES: Record<Source, string> = { spotify: "Listening Stats", youtube: "Watch Stats", github: "Contribution Stats", screen: "Screen Time Stats" };
 const THEMES: Record<Source, string> = { spotify: "th-spotify", youtube: "th-youtube", github: "th-github", screen: "th-screen" };
+const SRC_NAME: Record<Source, string> = { spotify: "Spotify", youtube: "YouTube", github: "GitHub", screen: "screen time" };
+const day = (s: string | null | undefined) => (s ? s.slice(0, 10) : "?");
 
 const fmtN = (n: number) => Math.round(n).toLocaleString("en-US");
 function dur(ms: number): { big: string; small: string } {
@@ -140,6 +143,7 @@ export default function StatsView({ onWrapped, onDashboard, onData }: { onWrappe
           ))}
         </div>
         <div className="s-nav">
+          <TrackerPill />
           <button onClick={onWrapped}>Wrapped</button>
           <button onClick={onDashboard}>Dashboard</button>
           <button onClick={onData}>Add data</button>
@@ -156,6 +160,37 @@ export default function StatsView({ onWrapped, onDashboard, onData }: { onWrappe
           <section className="s-kpis">
             {d.kpis.map((k, ki) => <Kpi key={`${source}-${period}-${k.label}`} idx={ki} {...k} label={k.label === "Listening time" || k.label === "Screen time" ? `${k.label} · ${d.label}` : k.label} />)}
           </section>
+
+          {d.state !== "ok" && (
+            <section className="glass s-banner">
+              <b>{d.state === "nothing_imported" ? "Nothing imported yet" : "No data in this period"}</b>
+              <span>
+                {d.state === "nothing_imported"
+                  ? `Nothing has been imported for ${SRC_NAME[d.source]} yet, so every number here is unknown. Unknown is not zero, so none of them is shown as one.`
+                  : `Your ${SRC_NAME[d.source]} data covers ${day(d.range.first)} to ${day(d.range.last)}. This period falls outside that range, which is not the same as no activity.`}
+              </span>
+            </section>
+          )}
+
+          {d.coverage && (
+            <section className="glass s-banner s-cov">
+              <b>Tracker coverage</b>
+              <span>
+                Recorded something in {fmtN(d.coverage.minutes_covered)} minutes on {d.coverage.days_covered} of {d.coverage.days_in_period} days in this period: {d.coverage.pct}% of the time that has passed. Tracking started on {day(d.coverage.since)}. Time the tracker was off is missing, not zero.
+              </span>
+              <div className="s-covbar">
+                {d.coverage.days.map((x) => (
+                  <i
+                    key={x.date}
+                    className={x.minutes > 0 ? "on" : ""}
+                    title={`${x.date}: ${x.minutes} min recorded`}
+                    style={{ height: `${x.minutes > 0 ? Math.max(10, Math.min(100, (x.minutes / 1440) * 100)) : 5}%` }}
+                  />
+                ))}
+              </div>
+              <span className="s-covnote">{d.coverage.truncated ? "Showing the newest 90 days of this period. " : ""}Each bar is one day; the taller it is, the more of that day the tracker saw.</span>
+            </section>
+          )}
 
           <div className="s-grid">
             <section className="glass s-table">

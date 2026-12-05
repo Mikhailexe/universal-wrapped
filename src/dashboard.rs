@@ -157,6 +157,22 @@ pub fn host_is_local(h: &str) -> bool {
 
 const MAX_UPLOAD: u64 = 2_000_000_000;
 
+fn respond_download(s: &mut TcpStream, status: &str, ctype: &str, body: &str, filename: &str) {
+    let resp = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
+Content-Disposition: attachment; filename=\"{}\"\r\n\
+Content-Security-Policy: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n\
+Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{}",
+        status,
+        ctype,
+        body.len(),
+        filename,
+        CSP,
+        body
+    );
+    let _ = s.write_all(resp.as_bytes());
+}
+
 fn find(h: &[u8], needle: &[u8]) -> Option<usize> {
     h.windows(needle.len()).position(|w| w == needle)
 }
@@ -204,6 +220,29 @@ fn handle(conn: &Connection, mut s: TcpStream) {
             return respond(&mut s, "413 Payload Too Large", "application/json; charset=utf-8", &json!({"ok": false, "error": "File too large (limit 2 GB)."}).to_string());
         }
         let path0 = target.split('?').next().unwrap_or("");
+        if path0 == "/api/delete" {
+            // Deleting everything is not undoable, so the body must carry the typed confirmation.
+            if len > 65536 {
+                return respond(&mut s, "413 Payload Too Large", "application/json; charset=utf-8", &json!({"ok": false, "error": "body too large"}).to_string());
+            }
+            let mut body: Vec<u8> = head[end + 4..].iter().take(len as usize).cloned().collect();
+            while (body.len() as u64) < len {
+                let n = match s.read(&mut buf) { Ok(n) if n > 0 => n, _ => break };
+                body.extend_from_slice(&buf[..n.min(len as usize - body.len())]);
+            }
+            let v: Value = serde_json::from_str(&String::from_utf8_lossy(&body)).unwrap_or_else(|_| json!({}));
+            let scope = v["scope"].as_str().unwrap_or("");
+            let confirm = v["confirm"].as_str().unwrap_or("");
+            let also_imports = v["imports"].as_bool().unwrap_or(true);
+            if confirm != "DELETE" {
+                return respond(&mut s, "400 Bad Request", "application/json; charset=utf-8", &json!({"ok": false, "error": "type DELETE to confirm"}).to_string());
+            }
+            let out = match crate::export::delete(conn, scope, also_imports) {
+                Ok(v) => v,
+                Err(e) => json!({"ok": false, "error": e}),
+            };
+            return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
+        }
         if path0 == "/api/github" {
             // Small JSON body that may hold a token: read from memory only, never written to disk.
             if len > 65536 {
@@ -250,6 +289,13 @@ fn handle(conn: &Connection, mut s: TcpStream) {
         };
         let _ = std::fs::remove_file(&tmp);
         return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
+    }
+    if method == "GET" && target.split('?').next() == Some("/api/export") {
+        let name = format!("universal-wrapped-{}.json", chrono::Local::now().format("%Y-%m-%d"));
+        return match crate::export::all_json(conn) {
+            Ok(body) => respond_download(&mut s, "200 OK", "application/json; charset=utf-8", &body, &name),
+            Err(e) => respond(&mut s, "500 Internal Server Error", "application/json; charset=utf-8", &json!({"ok": false, "error": e}).to_string()),
+        };
     }
     let (status, ctype, body) = route(conn, method, target);
     respond(&mut s, status, ctype, &body);

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { Item, Recap, Scope } from "./types";
 import Wrapped from "./Wrapped";
 import DataView from "./Data";
+import TrackerPill from "./Tracker";
 import StatsView from "./Stats";
 
 function fmtDur(s: number): string {
@@ -78,6 +79,7 @@ export default function App() {
           {TABS.map(([s, label]) => (
             <button key={s} className={s === scope ? "on" : ""} onClick={() => setScope(s)}>{label}</button>
           ))}
+          <TrackerPill />
         </div>
       </header>
       <div id="label">{data?.label}</div>

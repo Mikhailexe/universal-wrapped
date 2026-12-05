@@ -20,6 +20,18 @@ export interface Stats {
   source: Source;
   period: Period;
   label: string;
+  state: "ok" | "nothing_imported" | "outside_range";
+  range: { first: string | null; last: string | null };
+  coverage: null | {
+    since: string;
+    days: { date: string; minutes: number }[];
+    minutes_covered: number;
+    days_covered: number;
+    days_in_period: number;
+    expected_minutes: number;
+    pct: number;
+    truncated: boolean;
+  };
   value_kind: "ms" | "secs" | "count";
   kpis: Kpi[];
   tabs: Tab[];

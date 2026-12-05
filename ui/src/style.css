@@ -67,3 +67,17 @@ main { display:grid; grid-template-columns:repeat(auto-fill,minmax(300px,1fr)); 
 #err, #label { min-height:1em; }
 code { background:rgba(0,0,0,.35); padding:1px 6px; border-radius:6px; word-break:break-all; }
 footer { padding:0 30px 28px; color:var(--muted); font-size:13px; }
+
+/* Export and delete live on the Data page, behind a typed confirmation. */
+.d-danger { border-color:rgba(255,120,120,.35); }
+.d-check { display:flex; gap:8px; align-items:center; font-size:13px; opacity:.8; }
+.d-del { border-color:rgba(255,120,120,.5); background:rgba(255,80,80,.16); }
+.d-del:not(:disabled):hover { background:rgba(255,80,80,.26); }
+
+/* Tracker state: the pill is the "it stopped and nobody noticed" signal. */
+.t-pill { display:inline-flex; align-items:center; gap:7px; padding:6px 12px; border-radius:999px;
+  border:1px solid rgba(255,255,255,.16); background:rgba(255,255,255,.06); font-size:12px;
+  letter-spacing:.02em; color:rgba(255,255,255,.85); white-space:nowrap; cursor:default; }
+.t-pill i { width:8px; height:8px; border-radius:50%; background:#7ee2a0; box-shadow:0 0 8px #7ee2a0; }
+.t-pill.warn i { background:#ffd166; box-shadow:0 0 8px #ffd166; }
+.t-pill.bad i { background:#ff8a8a; box-shadow:0 0 8px #ff8a8a; }
