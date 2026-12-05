@@ -205,8 +205,8 @@ function MediaProbe() {
   useEffect(() => { load(); }, []);
   return (
     <div className="p-note">
-      <b>Media session.</b> What Windows reports right now, one line per player.{" "}
-      <button className="p-btn p-btn-sm" onClick={load}>Read again</button>
+      <b>{t("data.mediaSession")}</b> {t("data.mediaLede")}{" "}
+      <button className="p-btn p-btn-sm" onClick={load}>{t("data.readAgain")}</button>
       {err && <p className="p-empty">{err}</p>}
       {lines.map((l, i) => (
         <p key={i} className="p-mono" style={{ margin: "5px 0 0", fontSize: 10.5, lineHeight: 1.5, overflowWrap: "anywhere" }}>{l}</p>
@@ -257,29 +257,22 @@ function Sites() {
   return (
     <section className="p-sec p-wide">
       <div className="p-sechead">
-        <span className="p-lb">03 / Websites</span>
-        <span className="p-lb p-lb-2">{sites.length} tracked{d ? ` · ${d.extension_reports} reports` : ""}</span>
+        <span className="p-lb">{t("data.sitesHead")}</span>
+        <span className="p-lb p-lb-2">{tf("data.sitesTracked", { n: sites.length })}{d ? tf("data.sitesReports", { n: d.extension_reports }) : ""}</span>
       </div>
       <p className="p-lede" style={{ marginTop: 0 }}>
-        The site in front, reported by the extension. Address and title only; page contents are never read.
+        {t("data.sitesLede")}
       </p>
       <div className="p-gap">
-        <b>{d && d.extension_reports > 0 ? "The extension is reporting." : "Nothing reported yet."}</b> The extension comes with the app, so the download always matches this version.
+        <b>{d && d.extension_reports > 0 ? t("data.extReporting") : t("data.extNothing")}</b> {t("data.extComesWithApp")}
         <div className="p-formrow" style={{ marginTop: 10 }}>
           <a className="p-btn p-btn-sm" href="/extension.zip" download>
-            Download the extension (zip)
+            {t("data.extDownload")}
           </a>
         </div>
-        <p style={{ margin: "10px 0 0" }}>
-          Unzip it, open your browser's extensions page (<code>chrome://extensions</code> or <code>edge://extensions</code>), turn on
-          Developer mode, choose Load unpacked and pick the unzipped folder. Plain files, no build step, no store account. It sends
-          the site you have in front to this app on this PC and nowhere else.
-        </p>
+        <p style={{ margin: "10px 0 0" }}>{t("data.extHowTo")}</p>
         {d && d.port ? (
-          <p style={{ margin: "6px 0 0" }}>
-            This app answers the extension on port <code>{d.port}</code>. The extension finds it on its own; if it ever says it cannot,
-            type that port in the extension's popup and press Save port.
-          </p>
+          <p style={{ margin: "6px 0 0" }}>{tf("data.extPort", { p: d.port })}</p>
         ) : null}
       </div>
       {sites.map((s) => (
@@ -295,23 +288,23 @@ function Sites() {
                 if (v && v !== s.name) save(s, { name: v });
               }}
             />
-            <span className="s">{s.host} · {s.today_minutes} min today · {s.week_minutes} min in 7 days</span>
+            <span className="s">{s.host} · {tf("data.siteMinutes", { today: s.today_minutes, week: s.week_minutes })}</span>
           </div>
-          <input className="p-swatch-input" type="color" defaultValue={s.color} onChange={(e) => save(s, { color: e.target.value })} title="Colour for this site" />
-          <button className="p-btn p-btn-sm" onClick={() => drop(s.host)} title="Take this site off the sheet. Its visits stay in the database.">Hide</button>
+          <input className="p-swatch-input" type="color" defaultValue={s.color} onChange={(e) => save(s, { color: e.target.value })} title={t("data.siteColour")} />
+          <button className="p-btn p-btn-sm" onClick={() => drop(s.host)} title={t("data.hideTitle")}>{t("data.hide")}</button>
         </div>
       ))}
       {seen.length > 0 && (
         <>
-          <div className="p-lb p-lb-2" style={{ marginTop: 16 }}>Hidden from the sheet</div>
+          <div className="p-lb p-lb-2" style={{ marginTop: 16 }}>{t("data.hiddenHead")}</div>
           {seen.map((h) => (
             <div className="p-listrow" key={h.host}>
               <i className="p-swatch" style={{ border: "1px solid var(--l3)" }} />
               <div className="nm">
                 <div className="t">{h.host}</div>
-                <span className="s">{h.week_minutes} min in 7 days</span>
+                <span className="s">{tf("data.weekMinutes", { week: h.week_minutes })}</span>
               </div>
-              <button className="p-btn p-btn-sm" onClick={() => restore(h.host)}>Restore</button>
+              <button className="p-btn p-btn-sm" onClick={() => restore(h.host)}>{t("data.restore")}</button>
             </div>
           ))}
         </>
