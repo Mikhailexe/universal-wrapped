@@ -66,7 +66,7 @@ pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value
     Ok(json!({
         "db": {
             "path": path.clone(),
-            "stray": crate::db::stray_databases(&path),
+            "stray": stray_list(conn, &path),
             "samples": count("SELECT COUNT(*) FROM samples"),
             "last_sample_ts": count("SELECT COALESCE(MAX(ts),0) FROM samples"),
             "github_commits": count("SELECT COUNT(*) FROM github_commits"),
@@ -116,12 +116,30 @@ fn db_info(conn: &Connection) -> Value {
         "db": {
         "path": path.clone(),
         // A database this program is not reading, where an older version looked for one.
-        "stray": crate::db::stray_databases(&path),
+        "stray": stray_list(conn, &path),
         "samples": count("SELECT COUNT(*) FROM samples"),
         "github_commits": count("SELECT COUNT(*) FROM github_commits"),
         "spotify_plays": count("SELECT COUNT(*) FROM spotify_plays"),
         "youtube_watches": count("SELECT COUNT(*) FROM youtube_watches"),
     }})
+}
+
+/// A signature of a file that does not change while nothing writes to it: path, size and mtime.
+/// Used to stop offering a merge for a file that was already merged and has not moved since.
+fn stray_sig(path: &str) -> String {
+    match std::fs::metadata(path) {
+        Ok(m) => {
+            let t = m.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs()).unwrap_or(0);
+            format!("{}|{}|{}", path, m.len(), t)
+        }
+        Err(_) => format!("{}||", path),
+    }
+}
+
+/// The databases on this machine that this one is not reading, minus the one already merged.
+fn stray_list(conn: &Connection, canonical: &str) -> Vec<String> {
+    let merged = crate::settings::get(conn, "ui.merged_stray").unwrap_or_default();
+    crate::db::stray_databases(canonical).into_iter().filter(|p| stray_sig(p) != merged).collect()
 }
 
 fn parse_scope(query: &str) -> Result<Scope, String> {
@@ -168,6 +186,7 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
     match path {
         "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
         "/api/info" => ("200 OK", "application/json; charset=utf-8", db_info(conn).to_string()),
+        "/api/fonts/arabic.css" => ("200 OK", "text/css; charset=utf-8", ARABIC_CSS.to_string()),
         "/api/ui-theme" => ("200 OK", "application/json; charset=utf-8", json!({"theme": ui_theme().unwrap_or("unknown")}).to_string()),
         "/api/settings" => (
             "200 OK",
@@ -241,6 +260,13 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
 
 /// Everything the page needs comes from this server: its own script and styles, images as data:
 /// URIs, and fetches back to the same origin. Nothing may be loaded from or sent to another site.
+/// The Arabic faces, loaded only when the page switches language. The files are embedded in the
+/// binary and served from here, which keeps the page itself small.
+const ARABIC_CSS: &str = "@font-face { font-family: \"Aref Ruqaa\"; font-style: normal; font-weight: 400; \
+font-display: swap; src: url(\"/fonts/aref-ruqaa.woff2\") format(\"woff2\"); }\n\
+@font-face { font-family: \"UW Arabic Text\"; font-style: normal; font-weight: 400; \
+font-display: swap; src: url(\"/fonts/plex-arabic.woff2\") format(\"woff2\"); }\n";
+
 const CSP: &str = "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data:; font-src 'self' data:; connect-src 'self'; object-src 'none'; frame-ancestors 'none'; \
 base-uri 'none'; form-action 'none'";
@@ -422,6 +448,7 @@ fn handle(conn: &Connection, mut s: TcpStream) {
             || path0 == "/api/app-names"
             || path0 == "/api/ui-theme"
             || path0 == "/api/settings"
+            || path0 == "/api/merge-stray"
             || path0 == "/api/activitywatch/import"
         {
             if len > 65536 {
@@ -488,6 +515,24 @@ fn handle(conn: &Connection, mut s: TcpStream) {
                     Ok(()) => json!({"ok": true, "message": "Site is back on the sheet."}),
                     Err(e) => json!({"ok": false, "error": e}),
                 },
+                "/api/merge-stray" => {
+                    // Only a file this app itself found next to the one in use: the page may not
+                    // ask the app to open a path of its choosing.
+                    let want = v["path"].as_str().unwrap_or("").trim().to_string();
+                    let canonical = conn
+                        .path()
+                        .map(|p| std::fs::canonicalize(p).map(|c| c.to_string_lossy().trim_start_matches(r"\\?\").to_string()).unwrap_or_else(|_| p.to_string()))
+                        .unwrap_or_default();
+                    if !crate::db::stray_databases(&canonical).iter().any(|p| p == &want) {
+                        json!({"ok": false, "error": "That file is not one of the databases found beside the one in use."})
+                    } else {
+                        let out = crate::ingest::merge_other(conn, &want);
+                        if out["ok"].as_bool() == Some(true) {
+                            let _ = crate::settings::set(conn, "ui.merged_stray", &stray_sig(&want));
+                        }
+                        out
+                    }
+                }
                 "/api/settings" => {
                     let key = v["key"].as_str().unwrap_or("");
                     let value = v["value"].as_str().unwrap_or("");
@@ -574,6 +619,17 @@ X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\
         let _ = s.write_all(head.as_bytes());
         let _ = s.write_all(&zip);
         return;
+    }
+    if method == "GET" {
+        match target.split('?').next() {
+            Some("/fonts/aref-ruqaa.woff2") => {
+                return respond_bytes(&mut s, "200 OK", "font/woff2", include_bytes!("../ui/src/fonts/aref-ruqaa.woff2"), "max-age=604800");
+            }
+            Some("/fonts/plex-arabic.woff2") => {
+                return respond_bytes(&mut s, "200 OK", "font/woff2", include_bytes!("../ui/src/fonts/plex-arabic.woff2"), "max-age=604800");
+            }
+            _ => {}
+        }
     }
     if method == "GET" && target.split('?').next() == Some("/api/site-icon") {
         let host = target

@@ -54,10 +54,22 @@ export const locale = (): Locale => current;
 
 /** The direction and the language go on <html>, so the browser shapes the Arabic text and every
  *  row, grid and flex line mirrors without a class on each one. */
+/** The Arabic faces are served as separate files and only fetched when Arabic is on, so the page
+ *  stays under 520 KB and a reader who never switches pays nothing for them. */
+function ensureArabicFonts() {
+  if (document.getElementById("uw-arabic-fonts")) return;
+  const link = document.createElement("link");
+  link.id = "uw-arabic-fonts";
+  link.rel = "stylesheet";
+  link.href = "/api/fonts/arabic.css";
+  document.head.appendChild(link);
+}
+
 export function applyLocale(l: Locale) {
   current = l;
   document.documentElement.lang = l;
   document.documentElement.dir = l === "ar" ? "rtl" : "ltr";
+  if (l === "ar") ensureArabicFonts();
 }
 
 export function initLocale() {

@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import TrackerPill from "./Tracker";
 import "./fonts/fonts.css";
-import "./fonts/arabic.css";
 import "./print.css";
 import { getSetting, setSetting } from "./settings";
 import { setLocale, t, useLocale, type Key } from "./i18n";
@@ -153,16 +152,52 @@ export function ago(ts: number): string {
  *  One canonical file now, so this should stay quiet; it speaks up when it should not be quiet. */
 function Where() {
   const [info, setInfo] = useState<{ path?: string; stray?: string[] } | null>(null);
+  const [busy, setBusy] = useState("");
+  const [done, setDone] = useState<{ path: string; msg: string; ok: boolean } | null>(null);
   useEffect(() => {
     fetch("/api/info").then((r) => r.json()).then((d) => setInfo(d.db ?? null)).catch(() => setInfo(null));
   }, []);
-  const stray = info?.stray ?? [];
-  if (!info?.path || stray.length === 0) return null;
+  if (!info?.path) return null;
+  const stray = (info.stray ?? []).filter((p) => p !== done?.path);
+  if (stray.length === 0 && !done) return null;
+  const merge = async (path: string) => {
+    setBusy(path);
+    try {
+      const r = await fetch("/api/merge-stray", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "x-wrapped": "1" },
+        body: JSON.stringify({ path }),
+      });
+      const d = await r.json();
+      setDone({ path, msg: d.message ?? d.error ?? "The merge did not go through.", ok: !!d.ok });
+    } catch {
+      setDone({ path, msg: "The merge did not go through.", ok: false });
+    }
+    setBusy("");
+  };
   return (
-    <div className="p-note" style={{ margin: "10px 30px 0", borderColor: "var(--acc)" }}>
-      <b>Reading {info.path}.</b> Another database is also on this PC and is <b>not</b> the one in use: {stray.join(", ")}.
-      {" "}Delete it, or start the app with --db pointing at the file you want.
-    </div>
+    <>
+      {stray.map((p) => (
+        <div className="p-note" key={p} style={{ margin: "10px 30px 0", borderColor: "var(--acc)" }}>
+          <b>Reading {info.path}.</b> A second database is on this PC at <b>{p}</b>, and it is not the one in use.{" "}
+          <button className="p-btn p-btn-sm" disabled={busy === p} onClick={() => merge(p)}>
+            {busy === p ? "Merging..." : "Merge it into this file"}
+          </button>{" "}
+          Its rows come in and nothing is deleted. A minute counted in both files still counts once.
+        </div>
+      ))}
+      {done && (
+        <div className="p-note" style={{ margin: "10px 30px 0", borderColor: done.ok ? "var(--l2)" : "var(--acc)" }}>
+          <b>{done.ok ? "Merged into" : "Not merged into"} {info.path}.</b> {done.msg}
+          {done.ok ? (
+            <>
+              {" "}The old file is still on disk; delete it once the numbers look right.{" "}
+              <button className="p-btn p-btn-sm" onClick={() => location.reload()}>Reload the page</button>
+            </>
+          ) : null}
+        </div>
+      )}
+    </>
   );
 }
 

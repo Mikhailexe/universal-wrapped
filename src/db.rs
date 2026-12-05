@@ -53,6 +53,14 @@ pub fn stray_databases(canonical: &str) -> Vec<String> {
             push(d.join("wrapped.db"));
         }
     }
+    // The folders a person actually leaves a downloaded or unzipped file in. Without these, a copy
+    // sitting in Downloads is invisible to the app, and the split goes on without a word.
+    if let Ok(home) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        let home = std::path::PathBuf::from(home);
+        for sub in ["Downloads", "Desktop", "Documents", ""] {
+            push(home.join(sub).join("wrapped.db"));
+        }
+    }
     out
 }
 

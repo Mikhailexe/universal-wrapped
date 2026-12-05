@@ -539,7 +539,7 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 /* ---------- Arabic ----------
    Direction and language go on <html>; these rules only undo what a Latin sheet does to Arabic:
    the tracked-out capitals, the serif display face, and the boxes that must stay Latin. */
-html[dir="rtl"] body { font-family: "IBM Plex Sans Arabic", "Space Grotesk", system-ui, sans-serif; }
+html[dir="rtl"] body { font-family: "UW Arabic Text", "Space Grotesk", system-ui, sans-serif; }
 html[dir="rtl"] .p-disp,
 html[dir="rtl"] .p-cover-title {
   font-family: "Aref Ruqaa", "Fraunces", Georgia, serif; font-weight: 400;
@@ -554,3 +554,33 @@ html[dir="rtl"] .p-wordmark { direction: ltr; unicode-bidi: isolate; }
 /* Addresses, ids and paths read left to right even on an Arabic page. */
 html[dir="rtl"] .p-mono,
 html[dir="rtl"] code { direction: ltr; unicode-bidi: embed; }
+
+/* Space Mono has no Arabic, so an Arabic label would land on whatever system face the machine
+   happens to have. The mono face stays first for the Latin labels and Arabic falls through to the
+   Arabic text face that ships with the app. */
+html[dir="rtl"] .p-nav button,
+html[dir="rtl"] .p-periods button,
+html[dir="rtl"] .p-src,
+html[dir="rtl"] .p-tab,
+html[dir="rtl"] .p-toggle,
+html[dir="rtl"] .p-lb,
+html[dir="rtl"] .p-btn,
+html[dir="rtl"] .p-btn-sm {
+  font-family: "Space Mono", "UW Arabic Text", ui-monospace, monospace;
+}
+/* Arabic needs more room around the letters than a 9px capital does: a larger size, a taller line
+   box and inline padding on both sides, so a label never reads as pressed against the border. */
+html[dir="rtl"] .p-toggle {
+  font-size: 11px;
+  line-height: 1.5;
+  padding: 3px 11px;
+  text-transform: none;
+}
+html[dir="rtl"] .p-nav button {
+  font-size: 11px;
+  line-height: 1.5;
+  padding-bottom: 3px;
+  text-transform: none;
+}
+html[dir="rtl"] .p-top { gap: 20px; }
+html[dir="rtl"] .p-top .t-pill { letter-spacing: 0; line-height: 1.5; padding-block: 3px; }

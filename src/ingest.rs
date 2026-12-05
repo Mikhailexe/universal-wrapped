@@ -134,6 +134,16 @@ fn run_import(conn: &Connection, kind: &str, ext: &str, file: &Path, work: &Path
     }
 }
 
+/// Merges another wrapped.db into the open one, for the offer the page makes when it finds a
+/// second database on the machine. Same copy as the import card: rows come in, nothing is removed.
+pub fn merge_other(conn: &Connection, path: &str) -> Value {
+    let p = std::path::Path::new(path);
+    if !p.exists() {
+        return fail("That file is not there any more.");
+    }
+    merge_db(conn, p)
+}
+
 /// Copies rows from another wrapped.db into this one. Existing rows are kept, duplicates ignored.
 fn merge_db(conn: &Connection, file: &Path) -> Value {
     let path = file.to_string_lossy().to_string();
@@ -208,5 +218,49 @@ pub fn github_sync_body(conn: &Connection, text: &str) -> Value {
             s.commits_stored, s.commits_total, s.repos,
             if s.truncated_repos.is_empty() { String::new() } else { format!(" Warning: {} repo(s) have more than 500 commits in the period, only the newest 500 were read: {}.", s.truncated_repos.len(), s.truncated_repos.iter().take(5).cloned().collect::<Vec<_>>().join(", ")) })}),
         Err(e) => fail(e.msg),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn tmp(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("uw-merge-{}-{}", std::process::id(), name));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("wrapped.db")
+    }
+
+    /// The offer the page makes must end with one file holding everything, and a minute that both
+    /// files recorded must count once: minutes are counted as distinct minutes, rows are not.
+    #[test]
+    fn merge_brings_rows_in_and_counts_a_shared_minute_once() {
+        let a = tmp("target");
+        let b = tmp("other");
+        let target = crate::db::open(a.to_str().unwrap()).unwrap();
+        let other = crate::db::open(b.to_str().unwrap()).unwrap();
+        // A minute boundary, so the minute count below is exact.
+        let base = 1_700_000_040i64;
+        for ts in 0..300i64 {
+            let s = base + ts;
+            target.execute("INSERT INTO samples (ts, app, title) VALUES (?1, 'chrome.exe', 'x')", [s]).unwrap();
+            other.execute("INSERT INTO samples (ts, app, title) VALUES (?1, 'chrome.exe', 'x')", [s]).unwrap();
+        }
+        for ts in 300..540i64 {
+            let s = base + ts;
+            other.execute("INSERT INTO samples (ts, app, title) VALUES (?1, 'code.exe', 'y')", [s]).unwrap();
+        }
+        let out = merge_other(&target, b.to_str().unwrap());
+        assert_eq!(out["ok"], serde_json::json!(true), "{}", out);
+        let rows: i64 = target.query_row("SELECT COUNT(*) FROM samples", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows, 540, "every row arrives, the shared ones once");
+        let minutes: i64 = target.query_row("SELECT COUNT(DISTINCT ts / 60) FROM samples", [], |r| r.get(0)).unwrap();
+        assert_eq!(minutes, 9, "five shared minutes plus four of its own");
+        // The same file again adds nothing.
+        let again = merge_other(&target, b.to_str().unwrap());
+        assert_eq!(again["ok"], serde_json::json!(true));
+        let rows2: i64 = target.query_row("SELECT COUNT(*) FROM samples", [], |r| r.get(0)).unwrap();
+        assert_eq!(rows2, rows);
     }
 }
