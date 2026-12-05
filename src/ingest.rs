@@ -202,10 +202,11 @@ pub fn github_sync_body(conn: &Connection, text: &str) -> Value {
     }
     match github::sync(conn, &client, user.as_deref(), 30, 30, 365) {
         Ok(s) => json!({"ok": true, "message": format!(
-            "GitHub @{} ({}): {} new commits, {} total; {} repos.",
+            "GitHub @{} ({}): {} new commits, {} total; {} repos.{}",
             s.username,
             if s.own_account { "with token, private repos included" } else if s.used_token { "with token" } else { "public data only" },
-            s.commits_stored, s.commits_total, s.repos)}),
+            s.commits_stored, s.commits_total, s.repos,
+            if s.truncated_repos.is_empty() { String::new() } else { format!(" Warning: {} repo(s) have more than 500 commits in the period, only the newest 500 were read: {}.", s.truncated_repos.len(), s.truncated_repos.iter().take(5).cloned().collect::<Vec<_>>().join(", ")) })}),
         Err(e) => fail(e.msg),
     }
 }

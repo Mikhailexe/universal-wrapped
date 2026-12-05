@@ -285,6 +285,51 @@ pub fn serve(conn: &Connection, port: u16, max_requests: Option<usize>) -> Resul
 
 #[cfg(test)]
 mod tests {
+    /// Sends one raw HTTP request to `handle` over a real socket and returns the whole reply.
+    fn raw(request: &str) -> String {
+        use std::io::{Read, Write};
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        let t = std::thread::spawn(move || {
+            let (s, _) = l.accept().unwrap();
+            let c = mem();
+            handle(&c, s);
+        });
+        let mut c = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        c.write_all(request.as_bytes()).unwrap();
+        let mut out = String::new();
+        c.read_to_string(&mut out).unwrap();
+        t.join().unwrap();
+        out
+    }
+
+    #[test]
+    fn rebinding_host_is_refused_on_get_and_post() {
+        let r = raw("GET /api/stats?source=screen&period=week HTTP/1.1\r\nHost: 127.0.0.1.evil.com\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 403"), "{}", r);
+        let body = "{\"user\":\"x\"}";
+        let r = raw(&format!("POST /api/github HTTP/1.1\r\nHost: localhost.evil.com\r\nX-Wrapped: 1\r\nContent-Length: {}\r\n\r\n{}", body.len(), body));
+        assert!(r.starts_with("HTTP/1.1 403"), "{}", r);
+        let r = raw("GET /api/info HTTP/1.1\r\nHost: 127.0.0.1:8787\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 200"), "{}", r);
+    }
+
+    #[test]
+    fn post_needs_the_custom_header_and_validates_input() {
+        let body = "{\"user\":\"a/b\"}";
+        let no_hdr = raw(&format!("POST /api/github HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nContent-Length: {}\r\n\r\n{}", body.len(), body));
+        assert!(no_hdr.starts_with("HTTP/1.1 403"), "{}", no_hdr);
+        let ok = raw(&format!("POST /api/github HTTP/1.1\r\nHost: 127.0.0.1:8787\r\nX-Wrapped: 1\r\nContent-Length: {}\r\n\r\n{}", body.len(), body));
+        assert!(ok.starts_with("HTTP/1.1 200") && ok.contains("not a valid GitHub username"), "{}", ok);
+        // Import of garbage as a Spotify file reports an error instead of crashing.
+        let junk = "not json";
+        let r = raw(&format!("POST /api/import?kind=spotify&name=x.json HTTP/1.1\r\nHost: localhost:8787\r\nX-Wrapped: 1\r\nContent-Length: {}\r\n\r\n{}", junk.len(), junk));
+        assert!(r.contains("\"ok\":false"), "{}", r);
+        // Too large declared body is refused before reading it.
+        let r = raw("POST /api/import?kind=spotify&name=x.zip HTTP/1.1\r\nHost: localhost:8787\r\nX-Wrapped: 1\r\nContent-Length: 99999999999\r\n\r\n");
+        assert!(r.starts_with("HTTP/1.1 413"), "{}", r);
+    }
+
     use super::*;
     use crate::db;
 

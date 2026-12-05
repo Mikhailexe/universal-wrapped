@@ -26,6 +26,8 @@ const MAX_COMMIT_PAGES: u32 = 5;
 pub struct GhError {
     pub status: Option<u16>,
     pub msg: String,
+    /// Seconds GitHub asked us to wait (secondary rate limit), if it said so.
+    pub retry_after: Option<u64>,
 }
 
 impl fmt::Display for GhError {
@@ -35,11 +37,13 @@ impl fmt::Display for GhError {
 }
 
 fn err(status: Option<u16>, msg: String) -> GhError {
-    GhError { status, msg }
+    GhError { status, msg, retry_after: None }
 }
 
 pub struct Client {
     token: Option<String>,
+    /// Where the token came from, for error messages.
+    source: &'static str,
 }
 
 impl Client {
@@ -49,19 +53,34 @@ impl Client {
             .ok()
             .map(|t| t.trim().to_string())
             .filter(|t| !t.is_empty());
-        Client { token }
+        Client { token, source: "GITHUB_TOKEN" }
     }
 
     /// A client with a token typed in the app (kept in memory for this sync only).
     pub fn with_token(token: Option<String>) -> Self {
-        Client { token }
+        Client { token, source: "the token you entered" }
     }
 
     pub fn has_token(&self) -> bool {
         self.token.is_some()
     }
 
+    /// GET with one polite retry: when GitHub's secondary rate limit says "Retry-After: N" with a
+    /// short N, wait and try again (up to 2 times); a long wait becomes a clear error.
     fn get(&self, path: &str) -> Result<Value, GhError> {
+        let mut tries = 0;
+        loop {
+            match self.get_once(path) {
+                Err(e) if e.retry_after.map_or(false, |s| s <= 60) && tries < 2 => {
+                    tries += 1;
+                    std::thread::sleep(std::time::Duration::from_secs(e.retry_after.unwrap_or(1) + 1));
+                }
+                other => return other,
+            }
+        }
+    }
+
+    fn get_once(&self, path: &str) -> Result<Value, GhError> {
         let url = format!("{}{}", API, path);
         let mut req = ureq::get(&url)
             .set("User-Agent", UA)
@@ -81,6 +100,13 @@ impl Client {
             }
             Err(ureq::Error::Status(code, resp)) => {
                 if code == 403 || code == 429 {
+                    if let Some(secs) = resp.header("retry-after").and_then(|r| r.trim().parse::<u64>().ok()) {
+                        return Err(GhError {
+                            status: Some(code),
+                            msg: format!("GitHub asked to slow down (HTTP {}, secondary rate limit): wait {} seconds and sync again. Data fetched so far is kept.", code, secs),
+                            retry_after: Some(secs),
+                        });
+                    }
                     let remaining = resp.header("x-ratelimit-remaining").unwrap_or("");
                     if remaining == "0" {
                         let when = resp
@@ -101,8 +127,7 @@ impl Client {
                 if code == 401 && self.token.is_some() {
                     return Err(err(
                         Some(code),
-                        "GitHub rejected the token in GITHUB_TOKEN (HTTP 401). Check it is still valid."
-                            .to_string(),
+                        format!("GitHub rejected {} (HTTP 401). Check it is still valid.", self.source),
                     ));
                 }
                 if code == 404 {
@@ -129,6 +154,8 @@ impl Client {
 }
 
 pub struct SyncStats {
+    /// Repos where the commit listing hit the page cap (more commits exist than were read).
+    pub truncated_repos: Vec<String>,
     pub username: String,
     pub used_token: bool,
     pub own_account: bool,
@@ -281,6 +308,7 @@ pub fn sync(
     let since = (Utc::now() - chrono::Duration::days(days as i64)).format("%Y-%m-%dT%H:%M:%SZ");
     let mut commits_stored = 0usize;
     let mut commit_repos_scanned = 0usize;
+    let mut truncated_repos: Vec<String> = Vec::new();
     for full in own_repos.iter().take(commit_repos) {
         commit_repos_scanned += 1;
         for page in 1..=MAX_COMMIT_PAGES {
@@ -297,6 +325,9 @@ pub fn sync(
             let arr = v.as_array().cloned().unwrap_or_default();
             if arr.is_empty() {
                 break;
+            }
+            if page == MAX_COMMIT_PAGES && arr.len() >= 100 {
+                truncated_repos.push(full.to_string());
             }
             for c in &arr {
                 let sha = match c.get("sha").and_then(Value::as_str) {
@@ -351,6 +382,7 @@ pub fn sync(
     };
 
     Ok(SyncStats {
+        truncated_repos,
         username,
         used_token: client.has_token(),
         own_account,
