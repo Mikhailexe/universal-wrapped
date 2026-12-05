@@ -375,79 +375,79 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
         <div>
           <span className="p-lb">Page 04 / The press</span>
           <h1 className="p-disp">{t("title.data")}</h1>
-          <p className="p-ital">what comes in, and what never leaves</p>
+          <p className="p-ital">{t("data.heroItal")}</p>
         </div>
         <div>
           <p style={{ margin: 0, fontSize: 12, lineHeight: 1.6, color: "var(--faint)" }}>
-            Read once into one SQLite file on this PC. Nothing is uploaded, and there is no account.
+            {t("data.heroNote")}
           </p>
         </div>
       </div>
 
       <section className="p-sec p-wide">
         <div className="p-sechead">
-          <span className="p-lb">01 / Imports</span>
-          <span className="p-lb p-lb-2">read once, kept locally</span>
+          <span className="p-lb">{t("data.importsHead")}</span>
+          <span className="p-lb p-lb-2">{t("data.importsSub")}</span>
         </div>
         <div className="p-grid3">
-          <FileCard title="Spotify export" kind="spotify" accept=".zip,.json" onDone={refresh}
-            hint="Your Extended streaming history download from Spotify (my_spotify_data.zip). Pick the ZIP as it is." />
-          <FileCard title="YouTube watch history" kind="youtube" accept=".zip,.json,.html" onDone={refresh}
-            hint="Google Takeout, YouTube, watch-history (.json or .html), or the whole Takeout ZIP." />
-          <FileCard title="An older wrapped.db" kind="db" accept=".db,.sqlite" onDone={refresh}
-            hint="Merge data from a wrapped.db you made earlier. Existing data is kept, duplicates are skipped." />
+          <FileCard title={t("data.cardSpotify")} kind="spotify" accept=".zip,.json" onDone={refresh}
+            hint={t("data.hintSpotify")} />
+          <FileCard title={t("data.cardYoutube")} kind="youtube" accept=".zip,.json,.html" onDone={refresh}
+            hint={t("data.hintYoutube")} />
+          <FileCard title={t("data.cardDb")} kind="db" accept=".db,.sqlite" onDone={refresh}
+            hint={t("data.hintDb")} />
         </div>
         <ActivityWatch onDone={refresh} />
       </section>
 
       <section className="p-sec p-wide">
         <div className="p-sechead">
-          <span className="p-lb">02 / GitHub</span>
-          <span className="p-lb p-lb-2">{gh?.token_stored ? "token saved on this PC" : "public data only"}</span>
+          <span className="p-lb">{t("data.githubHead")}</span>
+          <span className="p-lb p-lb-2">{gh?.token_stored ? t("data.tokenSaved") : t("data.publicOnly")}</span>
         </div>
         <div className="p-grid2">
           <div>
             <p className="p-lede" style={{ marginTop: 0 }}>
-              A username covers public activity. A token adds private repos and a faster refresh, encrypted for your Windows account.
+              {t("data.ghLede")}
             </p>
             <div style={{ marginTop: 14 }}>
-              <input className="p-in" placeholder="GitHub username" value={user} onChange={(e) => setUser(e.target.value)} />
+              <input className="p-in" placeholder={t("data.ghUser")} value={user} onChange={(e) => setUser(e.target.value)} />
               <input className="p-in" style={{ marginTop: 10 }} type="password" placeholder="Token (github_pat_...)" value={token} onChange={(e) => setToken(e.target.value)} />
             </div>
             <div className="p-formrow">
-              <button className="p-btn" disabled={busy || !user.trim()} onClick={sync}>{busy ? "Syncing" : "Sync GitHub"}</button>
-              <button className="p-btn p-btn-sm" disabled={busy || !token.trim()} onClick={saveToken}>Save token</button>
-              {gh?.token_stored && <button className="p-btn p-btn-sm" disabled={busy} onClick={forgetToken}>Forget token</button>}
+              <button className="p-btn" disabled={busy || !user.trim()} onClick={sync}>{busy ? t("data.syncing") : t("data.sync")}</button>
+              <button className="p-btn p-btn-sm" disabled={busy || !token.trim()} onClick={saveToken}>{t("data.saveToken")}</button>
+              {gh?.token_stored && <button className="p-btn p-btn-sm" disabled={busy} onClick={forgetToken}>{t("data.forgetToken")}</button>}
             </div>
             <Note m={msg} />
           </div>
           <div>
             <div className="p-kvrow">
               <div className="p-kv">
-                <span className="k">Mode</span>
+                <span className="k">{t("data.mode")}</span>
                 <i className="lead" />
                 <span className="v p-num" style={{ fontSize: 14 }}>{gh ? gh.mode : "-"}</span>
               </div>
-              <div className="note">Refresh every {gh?.refresh_minutes ?? 15} min while the app is open.</div>
+              <div className="note">{tf("data.refreshEvery", { n: gh?.refresh_minutes ?? 15 })}</div>
             </div>
             <div className="p-kvrow">
               <div className="p-kv">
-                <span className="k">Last sync</span>
+                <span className="k">{t("data.lastSync")}</span>
                 <i className="lead" />
-                <span className="v p-num" style={{ fontSize: 14 }}>{gh?.last_ok_s_ago != null ? ago(gh.last_ok_s_ago) : "never"}</span>
+                <span className="v p-num" style={{ fontSize: 14 }}>{gh?.last_ok_s_ago != null ? ago(gh.last_ok_s_ago) : t("data.never")}</span>
               </div>
               {gh?.error && <div className="note" style={{ color: "var(--acc)" }}>{gh.error}</div>}
             </div>
             <div className="p-kvrow">
               <div className="p-kv">
-                <span className="k">Token</span>
+                <span className="k">{t("data.token")}</span>
                 <i className="lead" />
-                <span className="v" style={{ fontSize: 12 }}>{gh?.token_stored ? "saved" : "none"}</span>
+                <span className="v" style={{ fontSize: 12 }}>{gh?.token_stored ? t("data.saved") : t("data.none")}</span>
               </div>
               <div className="note">
                 {gh?.token_stored
-                  ? "Encrypted for your Windows account. It is never shown again, here or anywhere."
-                  : "Public data only, refreshed every 15 minutes."}
+                  ? t("data.tokenEnc")
+                  : t("data.publicOnlyRefresh")}
               </div>
             </div>
           </div>
@@ -460,8 +460,8 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
 
       <section className="p-sec p-wide">
         <div className="p-sechead">
-          <span className="p-lb">05 / The file</span>
-          <span className="p-lb p-lb-2">everything stays on this PC</span>
+          <span className="p-lb">{t("data.fileHead")}</span>
+          <span className="p-lb p-lb-2">{t("data.fileSub")}</span>
         </div>
         {info ? (
           <>
