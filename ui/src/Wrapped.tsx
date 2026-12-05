@@ -1,14 +1,12 @@
 import { useMemo } from "react";
 import type { Recap, Scope } from "./types";
-import { Count, MonthStepper, Paper, Wordmark, dur, fmtN, hm, monthName, plural } from "./Print";
+import { Count, MonthStepper, Paper, Wordmark, dur, fmtN, hm } from "./Print";
+import { counted, monthWord, t, tf, useLocale } from "./i18n";
 
 /** Wrapped is a printed report, not a deck: one sheet you read top to bottom,
  *  with a cover, numbered sections, a ledger of the four sources and a colophon.
  *  The rule from the Stats page holds here too: a source with nothing in the
  *  period prints "no data" in words, never a zero. */
-
-const TABS: [Scope, string][] = [["week", "This week"], ["lastweek", "Last week"], ["month", "Month"], ["year", "This year"]];
-const WORD: Record<Scope, string> = { week: "This week", lastweek: "Last week", month: "This month", year: "This year" };
 
 function Rank({ rows, fmt, limit = 5 }: { rows: { name: string; sub?: string; value: number }[]; fmt: (v: number) => string; limit?: number }) {
   const list = rows.slice(0, limit);
@@ -47,38 +45,56 @@ export default function Wrapped({
   setMonth: (m: string) => void;
   go: (v: "stats" | "dashboard" | "wrapped" | "data") => void;
 }) {
+  const lang = useLocale();
   const d = data;
-  const label = d?.label ?? "loading";
-  const word = scope === "month" ? monthName(month) : WORD[scope];
-  const short = word.toLowerCase();
+  const TABS: [Scope, string][] = [["week", t("tab.week")], ["lastweek", t("tab.lastweek")], ["month", t("tab.month")], ["year", t("tab.year")]];
+  const WORD: Record<Scope, string> = { week: t("period.week"), lastweek: t("period.lastweek"), month: t("period.month"), year: t("period.year") };
+  const word = scope === "month" ? monthWord(month) : WORD[scope];
+  const short = lang === "ar" ? word : word.toLowerCase();
+  // The page markers, the numerals and the table headers stay Latin; the language of the sheet is
+  // the one a person reads in the sentences and the names of the sections.
+  const label = d ? word : "loading";
+  const NO = t("wrap.noData");
+  const APPS: [string, string] = ["app", "apps"];
+  const AR_APPS: [string, string, string, string] = ["تطبيق واحد", "تطبيقين", "تطبيقات", "تطبيق"];
+  const PLAYS: [string, string] = ["play", "plays"];
+  const AR_PLAYS: [string, string, string, string] = ["تشغيل واحد", "تشغيلتين", "مرات تشغيل", "تشغيل"];
+  const VIDEOS: [string, string] = ["video", "videos"];
+  const AR_VIDEOS: [string, string, string, string] = ["فيديو واحد", "فيديوين", "فيديوهات", "فيديو"];
+  const COMMITS: [string, string] = ["commit", "commits"];
+  const AR_COMMITS: [string, string, string, string] = ["كوميت واحد", "كوميتين", "كوميتات", "كوميت"];
+  const EVENTS: [string, string] = ["event", "events"];
+  const AR_EVENTS: [string, string, string, string] = ["إيفنت واحد", "إيفنتين", "إيفنتات", "إيفنت"];
+  const CHANNELS: [string, string] = ["channel", "channels"];
+  const AR_CHANNELS: [string, string, string, string] = ["قناة واحدة", "قناتين", "قنوات", "قناة"];
 
   const missing = useMemo(() => {
     if (!d) return [] as string[];
     const m: string[] = [];
-    if (!(d.screen.seconds > 0)) m.push("screen time: no tracker samples in this period");
-    if (!(d.spotify.ms > 0)) m.push("listening: no plays in this period");
-    if (!(d.youtube.videos > 0)) m.push("watching: no watch history in this period");
-    if (!d.github.synced) m.push("committing: GitHub is not synced yet");
-    else if (!(d.github.commits > 0)) m.push("committing: no commits in this period");
+    if (!(d.screen.seconds > 0)) m.push(t("wrap.missingScreen"));
+    if (!(d.spotify.ms > 0)) m.push(t("wrap.missingListening"));
+    if (!(d.youtube.videos > 0)) m.push(t("wrap.missingWatching"));
+    if (!d.github.synced) m.push(t("wrap.missingGithubOff"));
+    else if (!(d.github.commits > 0)) m.push(t("wrap.missingGithubNone"));
     return m;
-  }, [d]);
+  }, [d, lang]);
 
   const cells: { k: string; v: string; unit?: string; note: string }[] = d
     ? [
-        { k: "Screen time", v: d.screen.seconds > 0 ? dur(d.screen.seconds * 1000).big : "no data", unit: d.screen.seconds > 0 ? dur(d.screen.seconds * 1000).small : "", note: d.screen.top_apps.length ? `${d.screen.top_apps.length} apps` : "no apps" },
-        { k: "Listening", v: d.spotify.ms > 0 ? dur(d.spotify.ms).big : "no data", unit: d.spotify.ms > 0 ? dur(d.spotify.ms).small : "", note: d.spotify.plays ? plural(d.spotify.plays, "play") : "no plays" },
-        { k: "Watching", v: d.youtube.videos > 0 ? fmtN(d.youtube.videos) : "no data", note: d.youtube.top_channels.length ? `${d.youtube.top_channels.length} channels` : "no history" },
-        { k: "Committing", v: d.github.synced ? fmtN(d.github.commits) : "no data", note: d.github.synced ? plural(d.github.events, "event") : "not synced" },
+        { k: t("wrap.screen"), v: d.screen.seconds > 0 ? dur(d.screen.seconds * 1000).big : NO, unit: d.screen.seconds > 0 ? dur(d.screen.seconds * 1000).small : "", note: d.screen.top_apps.length ? counted(d.screen.top_apps.length, APPS, AR_APPS) : t("wrap.noApps") },
+        { k: t("wrap.listening"), v: d.spotify.ms > 0 ? dur(d.spotify.ms).big : NO, unit: d.spotify.ms > 0 ? dur(d.spotify.ms).small : "", note: d.spotify.plays ? counted(d.spotify.plays, PLAYS, AR_PLAYS) : t("wrap.noPlays") },
+        { k: t("wrap.watching"), v: d.youtube.videos > 0 ? fmtN(d.youtube.videos) : NO, note: d.youtube.top_channels.length ? counted(d.youtube.top_channels.length, CHANNELS, AR_CHANNELS) : t("wrap.noHistory") },
+        { k: t("wrap.committing"), v: d.github.synced ? fmtN(d.github.commits) : NO, note: d.github.synced ? counted(d.github.events, EVENTS, AR_EVENTS) : t("wrap.notSynced") },
       ]
     : [];
 
   const contents: [string, string, string][] = d
     ? [
-        ["01", "Screen time", d.screen.seconds > 0 ? hm(d.screen.seconds) : "no data"],
-        ["02", "Listening", d.spotify.ms > 0 ? `${fmtN(d.spotify.ms / 60000)} min` : "no data"],
-        ["03", "Watching", d.youtube.videos > 0 ? plural(d.youtube.videos, "video") : "no data"],
-        ["04", "Committing", d.github.synced ? plural(d.github.commits, "commit") : "no data"],
-        ["05", "The ledger", `${4 - missing.length} of 4 sources`],
+        ["01", t("wrap.screen"), d.screen.seconds > 0 ? hm(d.screen.seconds) : NO],
+        ["02", t("wrap.listening"), d.spotify.ms > 0 ? `${fmtN(d.spotify.ms / 60000)} ${t("wrap.min")}` : NO],
+        ["03", t("wrap.watching"), d.youtube.videos > 0 ? counted(d.youtube.videos, VIDEOS, AR_VIDEOS) : NO],
+        ["04", t("wrap.committing"), d.github.synced ? counted(d.github.commits, COMMITS, AR_COMMITS) : NO],
+        ["05", t("wrap.ledger"), tf("wrap.sourcesOf", { n: 4 - missing.length })],
       ]
     : [];
 
@@ -88,8 +104,8 @@ export default function Wrapped({
         <div className="p-mast">
           <div>
             <span className="p-lb">Page 03 / Wrapped</span>
-            <h1 className="p-cover-title">{word},<em>wrapped.</em></h1>
-            <p className="p-ital">{err || "Reading the record…"}</p>
+            <h1 className="p-cover-title">{lang === "ar" ? `${word}،` : `${word},`}<em>wrapped.</em></h1>
+            <p className="p-ital">{err || t("wrap.reading")}</p>
           </div>
         </div>
         <Wordmark />
@@ -100,7 +116,7 @@ export default function Wrapped({
   const secScreen = (
     <section className="p-sec">
       <div className="p-sechead">
-        <span className="p-lb">01 / Screen time</span>
+        <span className="p-lb">01 / {t("wrap.screen")}</span>
         <span className="p-lb p-lb-2">{label}</span>
       </div>
       <div className="p-hero">
@@ -112,12 +128,18 @@ export default function Wrapped({
             </>
           ) : "-"}
         </b>
-        <span>with the tracker running</span>
+        <span>{t("wrap.trackerRunning")}</span>
       </div>
       <p className="p-lede p-drop">
         {d.screen.seconds > 0
-          ? `You spent ${hm(d.screen.seconds)} in front of this screen during ${short}${d.screen.top_apps[0] ? `, and ${d.screen.top_apps[0].name} took the largest share of it at ${hm(d.screen.top_apps[0].value)}` : ""}`
-          : `The tracker recorded nothing in ${short}.`}
+          ? tf("wrap.spent", {
+              dur: hm(d.screen.seconds),
+              period: short,
+              top: d.screen.top_apps[0]
+                ? tf("wrap.spentTop", { name: d.screen.top_apps[0].name, dur: hm(d.screen.top_apps[0].value) })
+                : "",
+            })
+          : tf("wrap.nothingRecorded", { period: short })}
       </p>
       {d.screen.top_apps.length > 0 && (
         <div style={{ marginTop: 16 }}>
@@ -130,8 +152,8 @@ export default function Wrapped({
   const secListening = (
     <section className="p-sec">
       <div className="p-sechead">
-        <span className="p-lb">02 / Listening</span>
-        <span className="p-lb p-lb-2">{d.spotify.plays ? plural(d.spotify.plays, "play") : "no plays"}</span>
+        <span className="p-lb">02 / {t("wrap.listening")}</span>
+        <span className="p-lb p-lb-2">{d.spotify.plays ? counted(d.spotify.plays, PLAYS, AR_PLAYS) : t("wrap.noPlays")}</span>
       </div>
       <div className="p-hero">
         <b className="p-num">
@@ -142,13 +164,13 @@ export default function Wrapped({
             </>
           ) : "-"}
         </b>
-        <span>of listening</span>
+        <span>{t("wrap.ofListening")}</span>
       </div>
       {d.spotify.top_artists[0] ? (
         <>
           <div className="p-quote">
             <q>{d.spotify.top_artists[0].name}</q>
-            <span className="p-lb">Your most played, {fmtN(d.spotify.top_artists[0].value / 60000)} minutes together</span>
+            <span className="p-lb">{tf("wrap.topArtist", { n: fmtN(d.spotify.top_artists[0].value / 60000) })}</span>
           </div>
           {d.spotify.top_artists.length > 1 && (
             <div style={{ marginTop: 6 }}>
@@ -157,14 +179,14 @@ export default function Wrapped({
           )}
           {d.spotify.top_tracks.length > 0 && (
             <div style={{ marginTop: 18 }}>
-              <div className="p-lb p-lb-2" style={{ marginBottom: 6 }}>Most played tracks</div>
-              {d.spotify.top_tracks.slice(0, 5).map((t, i) => (
-                <div className="p-kv" key={t.name + t.artist} style={{ ["--i" as string]: i }}>
+              <div className="p-lb p-lb-2" style={{ marginBottom: 6 }}>{t("wrap.tracks")}</div>
+              {d.spotify.top_tracks.slice(0, 5).map((track, i) => (
+                <div className="p-kv" key={track.name + track.artist} style={{ ["--i" as string]: i }}>
                   <span className="k" style={{ textTransform: "none", letterSpacing: "0.01em", fontFamily: '"Space Grotesk", system-ui, sans-serif', fontSize: 12.5, color: "var(--ink)" }}>
-                    {t.name}<span style={{ color: "var(--faint)", fontSize: 11, marginLeft: 7 }}>{t.artist}</span>
+                    {track.name}<span style={{ color: "var(--faint)", fontSize: 11, marginLeft: 7 }}>{track.artist}</span>
                   </span>
                   <i className="lead" />
-                  <span className="v p-num" style={{ fontSize: 13 }}>{t.value}<small>plays</small></span>
+                  <span className="v p-num" style={{ fontSize: 13 }}>{track.value}<small>{t("wrap.plays")}</small></span>
                 </div>
               ))}
             </div>
@@ -172,7 +194,7 @@ export default function Wrapped({
         </>
       ) : (
         <p className="p-lede">
-          Nothing played in this period. Import your Spotify export on the Data page, or let the tracker catch songs as they play.
+          {t("wrap.nothingPlayed")}
         </p>
       )}
     </section>
@@ -181,27 +203,27 @@ export default function Wrapped({
   const secWatching = (
     <section className="p-sec">
       <div className="p-sechead">
-        <span className="p-lb">03 / Watching</span>
-        <span className="p-lb p-lb-2">{d.youtube.videos > 0 ? plural(d.youtube.videos, "video") : "nothing"}</span>
+        <span className="p-lb">03 / {t("wrap.watching")}</span>
+        <span className="p-lb p-lb-2">{d.youtube.videos > 0 ? counted(d.youtube.videos, VIDEOS, AR_VIDEOS) : NO}</span>
       </div>
       <div className="p-hero">
         <b className="p-num">{d.youtube.videos > 0 ? <Count to={d.youtube.videos} /> : "-"}</b>
-        <span>videos watched</span>
-        <em>{d.youtube.top_channels[0] ? `most from ${d.youtube.top_channels[0].name}` : ""}</em>
+        <span>{t("wrap.videosWatched")}</span>
+        <em>{d.youtube.top_channels[0] ? tf("wrap.mostFrom", { name: d.youtube.top_channels[0].name }) : ""}</em>
       </div>
       <p className="p-lede">
         {d.youtube.videos > 0
-          ? "Counted from your YouTube watch history and from videos the tracker caught live. Videos are counted; minutes are not shown, because neither source reports watch time."
-          : "No watch history for this period. Import your Takeout on the Data page and this section fills in."}
+          ? t("wrap.watchNote")
+          : t("wrap.noWatch")}
       </p>
       {d.youtube.top_channels.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <Rank rows={d.youtube.top_channels.map((c) => ({ name: c.name, value: c.value }))} fmt={(v) => plural(v, "video")} />
+          <Rank rows={d.youtube.top_channels.map((c) => ({ name: c.name, value: c.value }))} fmt={(v) => counted(v, VIDEOS, AR_VIDEOS)} />
         </div>
       )}
       {d.youtube.recent.length > 0 && (
         <div style={{ marginTop: 18 }}>
-          <div className="p-lb" style={{ letterSpacing: "0.12em" }}>Recently watched</div>
+          <div className="p-lb" style={{ letterSpacing: "0.12em" }}>{t("wrap.recent")}</div>
           <table className="p-tbl">
             <tbody>
               {d.youtube.recent.map((v, i) => (
@@ -225,28 +247,28 @@ export default function Wrapped({
   const secCommitting = (
     <section className="p-sec">
       <div className="p-sechead">
-        <span className="p-lb">04 / Committing</span>
-        <span className="p-lb p-lb-2">{!d.github.synced ? "not synced" : d.github.events ? plural(d.github.events, "event") : "no events"}</span>
+        <span className="p-lb">04 / {t("wrap.committing")}</span>
+        <span className="p-lb p-lb-2">{!d.github.synced ? t("wrap.notSynced") : d.github.events ? counted(d.github.events, EVENTS, AR_EVENTS) : NO}</span>
       </div>
       <div className="p-hero">
         <b className="p-num">{d.github.synced ? <Count to={d.github.commits} /> : "-"}</b>
-        <span>commits pushed</span>
-        <em>{d.github.top_repos[0] ? `most in ${d.github.top_repos[0].name}` : ""}</em>
+        <span>{t("wrap.commitsPushed")}</span>
+        <em>{d.github.top_repos[0] ? tf("wrap.mostIn", { name: d.github.top_repos[0].name }) : ""}</em>
       </div>
       <p className="p-lede">
         {d.github.synced
-          ? "From the GitHub API: commits in the repositories you pushed to most recently. The language list covers every synced repo, not only this period."
-          : "GitHub is not synced yet. Add your username on the Data page; a token is optional and only raises the API limit."}
+          ? t("wrap.githubNote")
+          : t("wrap.githubNotSynced")}
       </p>
       {d.github.top_repos.length > 0 && (
         <div style={{ marginTop: 14 }}>
-          <Rank rows={d.github.top_repos.map((r) => ({ name: r.name, value: r.value }))} fmt={(v) => plural(v, "commit")} />
+          <Rank rows={d.github.top_repos.map((r) => ({ name: r.name, value: r.value }))} fmt={(v) => counted(v, COMMITS, AR_COMMITS)} />
         </div>
       )}
       {d.github.languages.length > 0 && (
         <div className="p-kvrow" style={{ borderBottom: 0, marginTop: 8 }}>
           <div className="p-kv">
-            <span className="k">Languages</span>
+            <span className="k">{t("wrap.languages")}</span>
             <i className="lead" />
             <span className="v" style={{ fontSize: 12 }}>{d.github.languages.slice(0, 4).map((l) => l.name).join(" · ")}</span>
           </div>
@@ -261,10 +283,10 @@ export default function Wrapped({
       <div className="p-mast" style={{ paddingBottom: 0 }}>
         <div>
           <span className="p-lb">Page 03 / Wrapped</span>
-          <h1 className="p-cover-title">{word},<em>wrapped.</em></h1>
+          <h1 className="p-cover-title">{lang === "ar" ? `${word}،` : `${word},`}<em>wrapped.</em></h1>
           <p className="p-ital" style={{ marginTop: 14 }}>{label}</p>
           <p className="p-lede" style={{ marginTop: 10, maxWidth: "46ch" }}>
-            Every figure was measured on this PC or imported from your own export.
+            {t("wrap.measured")}
           </p>
         </div>
         <div>
@@ -276,7 +298,7 @@ export default function Wrapped({
           </div>
           {scope === "month" && <MonthStepper month={month} setMonth={setMonth} />}
           <p style={{ margin: "18px 0 0", fontSize: 11.5, lineHeight: 1.55, color: "var(--faint)" }}>
-            Nothing is estimated, and nothing is scaled up.
+            {t("wrap.noEstimate")}
           </p>
         </div>
       </div>
@@ -286,9 +308,9 @@ export default function Wrapped({
           {cells.map((c) => (
             <div key={c.k}>
               <span className="p-lb p-lb-2">{c.k}</span>
-              <b className={c.v === "no data" ? "" : "p-num"} style={c.v === "no data" ? { fontSize: 17, fontFamily: '"Space Mono", monospace', letterSpacing: "0.06em", color: "var(--faint)" } : undefined}>
-                {c.v === "no data" ? "no data" : <Count to={Number(c.v.replace(/,/g, ""))} />}
-                {c.unit && c.v !== "no data" && <small>{c.unit}</small>}
+              <b className={c.v === NO ? "" : "p-num"} style={c.v === NO ? { fontSize: 17, fontFamily: '"Space Mono", monospace', letterSpacing: "0.06em", color: "var(--faint)" } : undefined}>
+                {c.v === NO ? NO : <Count to={Number(c.v.replace(/,/g, ""))} />}
+                {c.unit && c.v !== NO && <small>{c.unit}</small>}
               </b>
               <em>{c.note}</em>
             </div>
@@ -319,7 +341,7 @@ export default function Wrapped({
 
       <section className="p-sec p-wide">
         <div className="p-sechead">
-          <span className="p-lb">05 / The ledger</span>
+          <span className="p-lb">05 / {t("wrap.ledger")}</span>
           <span className="p-lb p-lb-2">{label}</span>
         </div>
         <table className="p-ledger">
@@ -333,52 +355,52 @@ export default function Wrapped({
           </thead>
           <tbody>
             <tr>
-              <td>Screen time</td>
-              <td className="n">{d.screen.seconds > 0 ? hm(d.screen.seconds) : <span className="none">no data</span>}</td>
+              <td>{t("wrap.screen")}</td>
+              <td className="n">{d.screen.seconds > 0 ? hm(d.screen.seconds) : <span className="none">{NO}</span>}</td>
               <td>{d.screen.top_apps[0] ? `${d.screen.top_apps[0].name}, ${hm(d.screen.top_apps[0].value)}` : "-"}</td>
-              <td className="none">{d.screen.seconds > 0 ? "measured" : "no samples"}</td>
+              <td className="none">{d.screen.seconds > 0 ? t("wrap.measuredState") : t("wrap.noSamples")}</td>
             </tr>
             <tr>
-              <td>Listening</td>
-              <td className="n">{d.spotify.ms > 0 ? `${fmtN(d.spotify.ms / 60000)} min` : <span className="none">no data</span>}</td>
+              <td>{t("wrap.listening")}</td>
+              <td className="n">{d.spotify.ms > 0 ? `${fmtN(d.spotify.ms / 60000)} ${t("wrap.min")}` : <span className="none">{NO}</span>}</td>
               <td>{d.spotify.top_artists[0] ? d.spotify.top_artists[0].name : "-"}</td>
-              <td className="none">{d.spotify.ms > 0 ? plural(d.spotify.plays, "play") : "no plays"}</td>
+              <td className="none">{d.spotify.ms > 0 ? counted(d.spotify.plays, PLAYS, AR_PLAYS) : t("wrap.noPlays")}</td>
             </tr>
             <tr>
-              <td>Watching</td>
-              <td className="n">{d.youtube.videos > 0 ? plural(d.youtube.videos, "video") : <span className="none">no data</span>}</td>
+              <td>{t("wrap.watching")}</td>
+              <td className="n">{d.youtube.videos > 0 ? counted(d.youtube.videos, VIDEOS, AR_VIDEOS) : <span className="none">{NO}</span>}</td>
               <td>{d.youtube.top_channels[0] ? d.youtube.top_channels[0].name : "-"}</td>
-              <td className="none">{d.youtube.videos > 0 ? "counted" : "no history"}</td>
+              <td className="none">{d.youtube.videos > 0 ? t("wrap.counted") : t("wrap.noHistory")}</td>
             </tr>
             <tr>
-              <td>Committing</td>
-              <td className="n">{d.github.synced ? plural(d.github.commits, "commit") : <span className="none">no data</span>}</td>
+              <td>{t("wrap.committing")}</td>
+              <td className="n">{d.github.synced ? counted(d.github.commits, COMMITS, AR_COMMITS) : <span className="none">{NO}</span>}</td>
               <td>{d.github.top_repos[0] ? d.github.top_repos[0].name : "-"}</td>
-              <td className="none">{d.github.synced ? "synced" : "not synced"}</td>
+              <td className="none">{d.github.synced ? t("wrap.synced") : t("wrap.notSynced")}</td>
             </tr>
             <tr>
-              <td>Apps</td>
-              <td className="n">{d.screen.top_apps.length > 0 ? `${d.screen.top_apps.length} apps` : <span className="none">no data</span>}</td>
-              <td>Websites are counted alongside apps by the browser extension</td>
-              <td className="none">measured</td>
+              <td>{t("wrap.apps")}</td>
+              <td className="n">{d.screen.top_apps.length > 0 ? counted(d.screen.top_apps.length, APPS, AR_APPS) : <span className="none">{NO}</span>}</td>
+              <td>{t("wrap.websites")}</td>
+              <td className="none">{t("wrap.measuredState")}</td>
             </tr>
           </tbody>
         </table>
 
         {missing.length > 0 && (
           <div className="p-gap">
-            <b>Missing from this report, {missing.length} of 4 sources.</b> {missing.join("; ")}. No number is printed where nothing was recorded.
+            <b>{tf("wrap.missing", { n: missing.length })}</b> {missing.join("; ")}. {t("wrap.missingTail")}
           </div>
         )}
       </section>
 
       <div className="p-foot">
-        <p><span className="p-lb">Screen time</span>Tracker samples of the window in front. Idle gaps are not counted.</p>
-        <p><span className="p-lb">Listening</span>Spotify export and tracked plays. Under 30 seconds is a skip.</p>
-        <p><span className="p-lb">Watching</span>YouTube history and live captures. Videos, not minutes.</p>
-        <p><span className="p-lb">Committing</span>GitHub API. Languages cover all synced repos.</p>
-        <p><span className="p-lb">Rows in database</span>{fmtN(d.db.samples)} samples · {fmtN(d.db.github_commits)} commits · {fmtN(d.db.spotify_plays)} plays · {fmtN(d.db.youtube_watches)} videos</p>
-        <p><span className="p-lb">Not available from these sources</span>YouTube watch time, app time before tracking, other devices.</p>
+        <p><span className="p-lb">Screen time</span>{t("wrap.footScreen")}</p>
+        <p><span className="p-lb">Listening</span>{t("wrap.footListening")}</p>
+        <p><span className="p-lb">Watching</span>{t("wrap.footWatching")}</p>
+        <p><span className="p-lb">Committing</span>{t("wrap.footCommitting")}</p>
+        <p><span className="p-lb">Rows in database</span>{tf("wrap.rowsLine", { s: fmtN(d.db.samples), c: fmtN(d.db.github_commits), p: fmtN(d.db.spotify_plays), v: fmtN(d.db.youtube_watches) })}</p>
+        <p><span className="p-lb">Not available from these sources</span>{t("wrap.notAvailableTail")}</p>
       </div>
 
       <Wordmark />

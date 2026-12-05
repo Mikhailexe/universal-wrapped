@@ -3,7 +3,7 @@ import TrackerPill from "./Tracker";
 import "./fonts/fonts.css";
 import "./print.css";
 import { getSetting, setSetting } from "./settings";
-import { setLocale, t, useLocale, type Key } from "./i18n";
+import { locale, setLocale, t, useLocale, type Key } from "./i18n";
 
 /** The print layer's shared furniture: one substrate, one top bar, one wordmark.
  *
@@ -130,12 +130,24 @@ export const plural = (n: number, w: string) => `${fmtN(n)} ${w}${Math.round(n) 
 
 export function dur(ms: number): { big: string; small: string } {
   const m = Math.round(ms / 60000), h = Math.floor(m / 60);
+  if (locale() === "ar") {
+    return h > 0 ? { big: String(h), small: `س ${String(m % 60).padStart(2, "0")} د` } : { big: String(m), small: "د" };
+  }
   return h > 0 ? { big: String(h), small: `h ${String(m % 60).padStart(2, "0")}m` } : { big: String(m), small: "m" };
 }
 export const durText = (ms: number) => { const d = dur(ms); return `${d.big}${d.small}`; };
 
 export function hm(secs: number): string {
   const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60);
+  if (locale() === "ar") {
+    // A person says ساعتين and دقايق, not 2 ساعة and 3 دقيقة: the noun follows the count.
+    const noun = (n: number, one: string, two: string, few: string, many: string) =>
+      n === 1 ? one : n === 2 ? two : n >= 3 && n <= 10 ? `${n} ${few}` : `${n} ${many}`;
+    const hh = noun(h, "ساعة", "ساعتين", "ساعات", "ساعة");
+    const mm = noun(m, "دقيقة", "دقيقتين", "دقايق", "دقيقة");
+    if (h === 0) return mm;
+    return m === 0 ? hh : `${hh} و${mm}`;
+  }
   return h > 0 ? `${h}h ${String(m).padStart(2, "0")}m` : `${m}m`;
 }
 
