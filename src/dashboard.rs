@@ -428,6 +428,23 @@ fn handle(conn: &Connection, mut s: TcpStream) {
         let _ = std::fs::remove_file(&tmp);
         return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
     }
+    if method == "GET" && target.split('?').next() == Some("/extension.zip") {
+        // The extension travels with the app, so the download matches this build and needs no
+        // network. Served as a download, never inline.
+        let zip = crate::extension::zip();
+        if zip.is_empty() {
+            return respond(&mut s, "500 Internal Server Error", "text/plain; charset=utf-8", "could not build the extension zip");
+        }
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: {}\r\n\
+Cache-Control: no-store\r\nContent-Disposition: attachment; filename=\"universal-wrapped-extension.zip\"\r\n\
+X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\n\r\n",
+            zip.len()
+        );
+        let _ = s.write_all(head.as_bytes());
+        let _ = s.write_all(&zip);
+        return;
+    }
     if method == "GET" && target.split('?').next() == Some("/api/site-icon") {
         let host = target
             .split_once('?')

@@ -167,12 +167,20 @@ function Sites() {
         The browser extension reports the site you have in front, so it can be counted like an app. It sends the address and the title to
         this app only; page contents are never read.
       </p>
-      {d && d.extension_reports === 0 && (
-        <div className="p-gap">
-          <b>Nothing reported yet.</b> Install the extension from the <code>extension</code> folder in the project: open your browser's
-          extensions page, turn on Developer mode, Load unpacked, pick that folder. Its README covers Chromium browsers.
+      <div className="p-gap">
+        <b>{d && d.extension_reports > 0 ? "The extension is reporting." : "Nothing reported yet."}</b> The extension comes with this
+        app, so the download always matches the version you have and needs no network.
+        <div className="p-formrow" style={{ marginTop: 10 }}>
+          <a className="p-btn p-btn-sm" href="/extension.zip" download>
+            Download the extension (zip)
+          </a>
         </div>
-      )}
+        <p style={{ margin: "10px 0 0" }}>
+          Unzip it, open your browser's extensions page (<code>chrome://extensions</code> or <code>edge://extensions</code>), turn on
+          Developer mode, choose Load unpacked and pick the unzipped folder. Plain files, no build step, no store account. It sends
+          the site you have in front to this app on this PC and nowhere else.
+        </p>
+      </div>
       {sites.map((s) => (
         <div className="p-listrow" key={s.host}>
           <i className="p-swatch" style={{ background: s.color }} />

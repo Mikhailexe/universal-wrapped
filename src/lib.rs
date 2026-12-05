@@ -4,6 +4,7 @@ pub mod autosync;
 pub mod dashboard;
 pub mod db;
 pub mod export;
+pub mod extension;
 pub mod github;
 pub mod ingest;
 pub mod nowplaying;
