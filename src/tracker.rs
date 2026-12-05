@@ -34,14 +34,103 @@ pub fn foreground() -> Option<(String, String)> {
         let mut pbuf = [0u16; 1024];
         let mut len = pbuf.len() as u32;
         let ok = QueryFullProcessImageNameW(h, 0, pbuf.as_mut_ptr(), &mut len);
+        let path = String::from_utf16_lossy(&pbuf[..len as usize]);
+        let exe = path.rsplit('\\').next().unwrap_or("unknown").to_string();
+        // A Store app's window can belong to a host process, so the exe name alone does not say
+        // which app it is. The package identity does: `SpotifyAB.SpotifyMusic_...!Spotify`. For a
+        // hosted window it sits on the child window's process instead of the host's.
+        if let Some(id) = package_identity(h) {
+            CloseHandle(h);
+            return Some((id, title));
+        }
         CloseHandle(h);
         if ok == 0 {
             return Some(("unknown".to_string(), title));
         }
-        let path = String::from_utf16_lossy(&pbuf[..len as usize]);
-        let exe = path.rsplit('\\').next().unwrap_or("unknown").to_string();
+        if exe.eq_ignore_ascii_case("ApplicationFrameHost.exe") || exe.eq_ignore_ascii_case("WWAHost.exe") {
+            if let Some(id) = hosted_identity(hwnd) {
+                return Some((id, title));
+            }
+        }
         Some((exe, title))
     }
+}
+
+/// The package identity behind a process, if it has one: `Publisher.App_hash!AppId`.
+/// Classic (non-packaged) apps have none, which is the common case and not an error.
+#[cfg(windows)]
+unsafe fn package_identity(h: windows_sys::Win32::Foundation::HANDLE) -> Option<String> {
+    use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, HANDLE};
+    // Declared here rather than through another windows-sys feature: one function, one import,
+    // and it answers for every process without changing anything when there is no package.
+    extern "system" {
+        fn GetApplicationUserModelId(
+            hprocess: HANDLE,
+            application_user_model_id_length: *mut u32,
+            application_user_model_id: *mut u16,
+        ) -> i32;
+    }
+    let mut len: u32 = 0;
+    // The measuring call is expected to answer "buffer too small".
+    if GetApplicationUserModelId(h, &mut len, std::ptr::null_mut()) != ERROR_INSUFFICIENT_BUFFER as i32
+        || len == 0
+        || len > 1024
+    {
+        return None;
+    }
+    let mut buf = vec![0u16; len as usize];
+    if GetApplicationUserModelId(h, &mut len, buf.as_mut_ptr()) != 0 {
+        return None;
+    }
+    let id: String = String::from_utf16_lossy(&buf).trim_end_matches('\0').to_string();
+    if id.is_empty() {
+        None
+    } else {
+        Some(id)
+    }
+}
+
+#[cfg(windows)]
+struct ChildScan {
+    host_pid: u32,
+    found: u32,
+}
+
+#[cfg(windows)]
+unsafe extern "system" fn scan_child(hwnd: windows_sys::Win32::Foundation::HWND, lparam: isize) -> i32 {
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    let scan = &mut *(lparam as *mut ChildScan);
+    let mut pid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, &mut pid);
+    // The frame window belongs to the host; the app's own window is the first child that does not.
+    if pid != 0 && pid != scan.host_pid {
+        scan.found = pid;
+        return 0;
+    }
+    1
+}
+
+/// The package identity of the app inside a hosted window, if it can be read.
+#[cfg(windows)]
+unsafe fn hosted_identity(hwnd: windows_sys::Win32::Foundation::HWND) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{EnumChildWindows, GetWindowThreadProcessId};
+
+    let mut host_pid: u32 = 0;
+    GetWindowThreadProcessId(hwnd, &mut host_pid);
+    let mut scan = ChildScan { host_pid, found: 0 };
+    EnumChildWindows(hwnd, Some(scan_child), &mut scan as *mut ChildScan as isize);
+    if scan.found == 0 {
+        return None;
+    }
+    let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, scan.found);
+    if h.is_null() {
+        return None;
+    }
+    let id = package_identity(h);
+    CloseHandle(h);
+    id
 }
 
 #[cfg(not(windows))]

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Paper, Wordmark, fmtN } from "./Print";
+import { Paper, Wordmark, fmtN, durText } from "./Print";
 
 type Msg = { ok: boolean; text: string } | null;
 type Info = Record<string, number | string> | null;
@@ -52,6 +52,69 @@ function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: 
         {busy ? "Importing, big files take a minute" : "Choose file"}
       </button>
       <Note m={msg} />
+    </section>
+  );
+}
+
+type AppRow = { key: string; name: string; auto: string; secs: number; renamed: boolean };
+type AppData = { apps: AppRow[]; total_secs: number; distinct: number };
+
+function AppNames() {
+  const [d, setD] = useState<AppData | null>(null);
+  const load = () =>
+    fetch("/api/apps")
+      .then((r) => r.json())
+      .then((j: AppData) => setD(j))
+      .catch(() => setD(null));
+  useEffect(() => {
+    load();
+  }, []);
+  const rename = async (key: string, name: string) => {
+    await post("/api/app-names", JSON.stringify({ app: key, name }), "application/json");
+    load();
+  };
+  const apps = d?.apps ?? [];
+  return (
+    <section className="p-sec p-wide">
+      <div className="p-sechead">
+        <span className="p-lb">04 / App names</span>
+        <span className="p-lb p-lb-2">{d ? `${d.distinct} apps in 30 days` : ""}</span>
+      </div>
+      <p className="p-lede" style={{ marginTop: 0 }}>
+        The tracker records the process behind the window in front. A Store app reports a package identity instead of a name, and a
+        window that belongs to a Windows host process is resolved to the app inside it. Type over any name here and it is used
+        everywhere, in this list and on every page.
+      </p>
+      {d && apps.length === 0 && (
+        <div className="p-gap">
+          <b>No apps recorded yet.</b> The tracker writes a sample every few seconds while this PC is in use.
+        </div>
+      )}
+      {apps.map((a, i) => (
+        <div className="p-listrow" key={a.key}>
+          <span className="p-num" style={{ width: 26, fontSize: 11, color: "var(--faint)" }}>{String(i + 1).padStart(2, "0")}</span>
+          <div className="nm">
+            <input
+              className="p-in"
+              style={{ fontSize: 13.5, padding: "3px 0", borderBottom: "1px dotted var(--l3)" }}
+              defaultValue={a.name}
+              onBlur={(e) => {
+                const v = e.target.value.trim();
+                if (v && v !== a.name) rename(a.key, v);
+              }}
+            />
+            <span className="s">
+              {a.key} · {durText(a.secs * 1000)}
+              {a.renamed ? ` · your name, process calls it ${a.auto}` : ""}
+            </span>
+          </div>
+          {a.renamed && (
+            <button className="p-btn p-btn-sm" onClick={() => rename(a.key, "")} title="Go back to the name worked out from the process">
+              Reset
+            </button>
+          )}
+        </div>
+      ))}
     </section>
   );
 }
@@ -292,9 +355,11 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
 
       <Sites />
 
+      <AppNames />
+
       <section className="p-sec p-wide">
         <div className="p-sechead">
-          <span className="p-lb">04 / The file</span>
+          <span className="p-lb">05 / The file</span>
           <span className="p-lb p-lb-2">everything stays on this PC</span>
         </div>
         {info ? (
@@ -327,7 +392,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
 
       <section className="p-sec p-wide">
         <div className="p-sechead">
-          <span className="p-lb">05 / Export or delete</span>
+          <span className="p-lb">06 / Export or delete</span>
           <span className="p-lb p-lb-2">deleting cannot be undone</span>
         </div>
         <div className="p-grid2">

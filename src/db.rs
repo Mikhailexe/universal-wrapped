@@ -161,6 +161,13 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             name TEXT NOT NULL,
             color TEXT NOT NULL,
             created_at TEXT NOT NULL
+        );
+        -- The names he gave the apps the tracker sees, keyed by the raw app key the tracker wrote.
+        -- No row means the built-in name is used.
+        CREATE TABLE IF NOT EXISTS app_names (
+            app TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            created_at TEXT NOT NULL
         );",
     )?;
     // 'live' = recorded by the local tracker, 'export' = from a Spotify export (older rows too).

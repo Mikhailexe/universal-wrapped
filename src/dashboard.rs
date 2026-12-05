@@ -114,6 +114,12 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
         "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
         "/api/info" => ("200 OK", "application/json; charset=utf-8", db_info(conn).to_string()),
         "/api/sites" => ("200 OK", "application/json; charset=utf-8", crate::sites::json(conn).to_string()),
+        // Apps seen in the last 30 days, for the rename list on the data page.
+        "/api/apps" => (
+            "200 OK",
+            "application/json; charset=utf-8",
+            crate::appnames::json(conn, chrono::Utc::now().timestamp() - 30 * 86_400).to_string(),
+        ),
         "/api/status" => {
             let mut v = crate::tracker::status_json();
             if let Some(o) = v.as_object_mut() {
@@ -316,7 +322,12 @@ fn handle(conn: &Connection, mut s: TcpStream) {
             // Never echo the body: it held the token.
             return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
         }
-        if path0 == "/api/sites" || path0 == "/api/sites/remove" || path0 == "/api/ext/visit" || path0 == "/api/sites/icon" {
+        if path0 == "/api/sites"
+            || path0 == "/api/sites/remove"
+            || path0 == "/api/ext/visit"
+            || path0 == "/api/sites/icon"
+            || path0 == "/api/app-names"
+        {
             if len > 65536 {
                 return respond(&mut s, "413 Payload Too Large", "application/json; charset=utf-8", &json!({"ok": false, "error": "body too large"}).to_string());
             }
@@ -359,6 +370,14 @@ fn handle(conn: &Connection, mut s: TcpStream) {
                         }
                         json!({"ok": true, "message": "Site added."})
                     }
+                    Err(e) => json!({"ok": false, "error": e}),
+                },
+                "/api/app-names" => match crate::appnames::set(
+                    conn,
+                    v["app"].as_str().unwrap_or(""),
+                    v["name"].as_str().unwrap_or(""),
+                ) {
+                    Ok(()) => json!({"ok": true, "message": "Name saved."}),
                     Err(e) => json!({"ok": false, "error": e}),
                 },
                 "/api/sites/icon" => {
@@ -581,6 +600,10 @@ mod tests {
         let v: Value = serde_json::from_str(&b).unwrap();
         assert_eq!(v["screen"]["seconds"], 0);
         assert_eq!(v["github"]["synced"], false);
+        let (s, _, b) = route(&c, "GET", "/api/apps");
+        assert_eq!(s, "200 OK");
+        let v: Value = serde_json::from_str(&b).unwrap();
+        assert!(v["apps"].is_array());
         assert_eq!(route(&c, "GET", "/api/recap?scope=zzz").0, "400 Bad Request");
         assert_eq!(route(&c, "GET", "/nope").0, "404 Not Found");
         assert_eq!(route(&c, "POST", "/").0, "405 Method Not Allowed");

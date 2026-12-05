@@ -295,6 +295,6 @@ mod tests {
         // code.exe: gap 60s capped to 30s, plus last sample counts 30s. late.exe excluded.
         assert_eq!(r.tracked_secs, 60);
         assert_eq!(r.top_apps.len(), 1);
-        assert_eq!(r.top_apps[0].0, "code.exe");
+        assert_eq!(r.top_apps[0].0, "VS Code");
     }
 }

@@ -137,6 +137,8 @@ fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Resu
             }
         }
         Source::Screen => {
+            // Raw process keys become the names people read.
+            let names = crate::appnames::overrides(conn);
             let mut st = conn
                 .prepare("SELECT ts, app, title FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id")
                 .map_err(e)?;
@@ -155,11 +157,12 @@ fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Resu
                 if gap == 0 {
                     continue;
                 }
-                let mut items = vec![(0, app.clone(), String::new())];
+                let name = crate::appnames::name_for(&names, app);
+                let mut items = vec![(0, name.clone(), String::new())];
                 if !title.is_empty() {
-                    items.push((1, title.clone(), app.clone()));
+                    items.push((1, title.clone(), name.clone()));
                 }
-                out.push(Ev { ts: *ts, w: gap, items, uniq: app.clone() });
+                out.push(Ev { ts: *ts, w: gap, items, uniq: name });
             }
         }
     }
@@ -568,10 +571,12 @@ fn recent_json(conn: &Connection, src: Source) -> Result<Vec<Value>, String> {
         }
         Source::Screen => {
             // Last window switches: collapse consecutive samples of the same app.
+            let names = crate::appnames::overrides(conn);
             let mut st = conn.prepare("SELECT ts, app FROM samples ORDER BY ts DESC, id DESC LIMIT 400").map_err(e)?;
             let mut last: Option<String> = None;
             for r in st.query_map([], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, String>(1)?))).map_err(e)? {
                 let (ts, app) = r.map_err(e)?;
+                let app = crate::appnames::name_for(&names, &app);
                 if last.as_deref() != Some(app.as_str()) {
                     out.push(json!({"title": app, "sub": "", "ts": ts}));
                     last = Some(app);
