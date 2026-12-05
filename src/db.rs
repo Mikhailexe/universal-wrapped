@@ -58,6 +58,30 @@ fn find_existing(explicit: Option<&str>) -> Option<String> {
 }
 
 pub fn open(path: &str) -> rusqlite::Result<Connection> {
+    let mut attempt = 0u32;
+    loop {
+        match open_once(path) {
+            Ok(conn) => return Ok(conn),
+            Err(e) => {
+                // Two threads opening the same file at the same moment collide on the WAL switch,
+                // and SQLite answers "database is locked" without waiting out the busy timeout.
+                // The file is fine, so try again before reporting a failure: the desktop app opens
+                // it from the server, the tracker and the sync threads at the same time.
+                let busy = matches!(
+                    e.sqlite_error_code(),
+                    Some(rusqlite::ErrorCode::DatabaseBusy) | Some(rusqlite::ErrorCode::DatabaseLocked)
+                );
+                if !busy || attempt >= 20 {
+                    return Err(e);
+                }
+                attempt += 1;
+                std::thread::sleep(std::time::Duration::from_millis(25 * u64::from(attempt.min(8))));
+            }
+        }
+    }
+}
+
+fn open_once(path: &str) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     // The tracker and the dashboard can use the same file from two threads.
     conn.busy_timeout(std::time::Duration::from_secs(30))?;
@@ -202,4 +226,29 @@ pub fn insert_sample(conn: &Connection, ts: i64, app: &str, title: &str) -> rusq
         params![ts, app, title],
     )?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The desktop app opens this file from several threads at once, and two openings that start
+    /// together used to collide on the WAL switch: SQLite answers "database is locked" without
+    /// waiting out the busy timeout, which on Windows turned a request into a 500. All must open.
+    #[test]
+    fn many_threads_can_open_a_fresh_file_at_once() {
+        let dir = std::env::temp_dir().join(format!("wrapped-open-race-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("race.db");
+        let _ = std::fs::remove_file(&path);
+        let p = path.to_string_lossy().to_string();
+        let mut handles = Vec::new();
+        for _ in 0..8 {
+            let p = p.clone();
+            handles.push(std::thread::spawn(move || open(&p).is_ok()));
+        }
+        let results: Vec<bool> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let _ = std::fs::remove_file(&path);
+        assert!(results.iter().all(|ok| *ok), "some opens failed: {:?}", results);
+    }
 }
