@@ -460,9 +460,9 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
         }));
     }
 
-    // 26-week heatmap, independent of the chosen period.
+    // A full year of days, independent of the chosen period: 52 columns, one a week.
     let today = Local::now().date_naive();
-    let heat_start = crate::recap::week_start(today) - Duration::weeks(25);
+    let heat_start = crate::recap::week_start(today) - Duration::weeks(51);
     let mut daily: HashMap<NaiveDate, i64> = HashMap::new();
     for e in load_events(conn, src, day_start(heat_start), day_start(today + Duration::days(1)))? {
         if let Some(l) = local(e.ts) {

@@ -218,10 +218,10 @@
 .p-wk span { text-align: center; }
 
 .p-year { display: flex; gap: 30px; align-items: flex-start; flex-wrap: wrap; }
-.p-dots { display: grid; grid-template-columns: repeat(26, 26px); gap: 5px; }
+.p-dots { display: grid; grid-template-columns: repeat(52, 17px); gap: 3px; }
 .p-dots i {
-  width: 26px;
-  height: 26px;
+  width: 17px;
+  height: 17px;
   background-image: radial-gradient(circle, var(--dot, var(--ink)) calc(var(--r) - 0.3px), transparent var(--r));
   background-size: 4px 4px;
   opacity: var(--o, 1);
@@ -504,3 +504,10 @@ html[data-theme] body { background: var(--paper); background-image: none; }
 /* the month picker under the period chips */
 .p-month { display: flex; align-items: center; gap: 10px; margin-top: 13px; }
 .p-month .p-btn { padding: 3px 7px 2px; font-size: 10px; letter-spacing: 0.06em; }
+
+/* The year field is 52 columns wide; below 1100px it steps down rather than
+   running off the paper. */
+@media (max-width: 1100px) {
+  .p-dots { grid-template-columns: repeat(52, 12px); gap: 2px; }
+  .p-dots i { width: 12px; height: 12px; }
+}

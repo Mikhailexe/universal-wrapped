@@ -373,7 +373,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
                     })}
                   </div>
                   <p style={{ margin: 0, maxWidth: 260, fontSize: 11.5, lineHeight: 1.5, color: "var(--faint)" }}>
-                    26 weeks, one square a day, Monday first. Inside each square the dots print denser the more that day holds; an empty day keeps a single faint screen. <b style={{ color: "var(--ink-2)", fontWeight: 500 }}>{d.heatmap.active_days}</b> of {d.heatmap.total_days} days carry data.
+                    52 weeks, one square a day, Monday first. Inside each square the dots print denser the more that day holds; an empty day keeps a single faint screen. <b style={{ color: "var(--ink-2)", fontWeight: 500 }}>{d.heatmap.active_days}</b> of {d.heatmap.total_days} days carry data.
                   </p>
                   </div>
                 </section>
