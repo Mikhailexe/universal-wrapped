@@ -124,7 +124,7 @@ export default function Wrapped({
           {d.screen.seconds > 0 ? (
             <>
               <Count to={Number(dur(d.screen.seconds * 1000).big)} />
-              <small style={{ fontSize: "0.34em", fontFamily: '"Space Mono", monospace', letterSpacing: 0 }}>{dur(d.screen.seconds * 1000).small}</small>
+              <small style={{ fontSize: "0.34em", fontFamily: '"Space Mono", "UW Arabic Text", monospace', letterSpacing: 0 }}>{dur(d.screen.seconds * 1000).small}</small>
             </>
           ) : "-"}
         </b>
@@ -160,7 +160,7 @@ export default function Wrapped({
           {d.spotify.ms > 0 ? (
             <>
               <Count to={Number(dur(d.spotify.ms).big)} />
-              <small style={{ fontSize: "0.34em", fontFamily: '"Space Mono", monospace', letterSpacing: 0 }}>{dur(d.spotify.ms).small}</small>
+              <small style={{ fontSize: "0.34em", fontFamily: '"Space Mono", "UW Arabic Text", monospace', letterSpacing: 0 }}>{dur(d.spotify.ms).small}</small>
             </>
           ) : "-"}
         </b>
@@ -308,7 +308,7 @@ export default function Wrapped({
           {cells.map((c) => (
             <div key={c.k}>
               <span className="p-lb p-lb-2">{c.k}</span>
-              <b className={c.v === NO ? "" : "p-num"} style={c.v === NO ? { fontSize: 17, fontFamily: '"Space Mono", monospace', letterSpacing: "0.06em", color: "var(--faint)" } : undefined}>
+              <b className={c.v === NO ? "" : "p-num"} style={c.v === NO ? { fontSize: 17, fontFamily: '"Space Mono", "UW Arabic Text", monospace', letterSpacing: "0.06em", color: "var(--faint)" } : undefined}>
                 {c.v === NO ? NO : <Count to={Number(c.v.replace(/,/g, ""))} />}
                 {c.unit && c.v !== NO && <small>{c.unit}</small>}
               </b>

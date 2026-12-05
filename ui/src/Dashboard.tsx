@@ -101,7 +101,7 @@ export default function Dashboard({
                   {d.screen.seconds > 0 ? (
                     <>
                       <Count to={Number(dur(d.screen.seconds * 1000).big)} />
-                      <small style={{ fontSize: "0.34em", fontFamily: '"Space Mono", monospace', letterSpacing: 0 }}>{dur(d.screen.seconds * 1000).small}</small>
+                      <small style={{ fontSize: "0.34em", fontFamily: '"Space Mono", "UW Arabic Text", monospace', letterSpacing: 0 }}>{dur(d.screen.seconds * 1000).small}</small>
                     </>
                   ) : "-"}
                 </b>
@@ -133,7 +133,7 @@ export default function Dashboard({
                   {d.spotify.ms > 0 ? (
                     <>
                       <Count to={Number(dur(d.spotify.ms).big)} />
-                      <small style={{ fontSize: "0.34em", fontFamily: '"Space Mono", monospace', letterSpacing: 0 }}>{dur(d.spotify.ms).small}</small>
+                      <small style={{ fontSize: "0.34em", fontFamily: '"Space Mono", "UW Arabic Text", monospace', letterSpacing: 0 }}>{dur(d.spotify.ms).small}</small>
                     </>
                   ) : "-"}
                 </b>

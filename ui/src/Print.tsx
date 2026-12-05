@@ -131,11 +131,15 @@ export const plural = (n: number, w: string) => `${fmtN(n)} ${w}${Math.round(n) 
 export function dur(ms: number): { big: string; small: string } {
   const m = Math.round(ms / 60000), h = Math.floor(m / 60);
   if (locale() === "ar") {
-    return h > 0 ? { big: String(h), small: `س ${String(m % 60).padStart(2, "0")} د` } : { big: String(m), small: "د" };
+    // A unit is a word, not a letter: a person reads 3 دقايق, and the noun follows the count.
+    const mins = (n: number) => (n === 1 ? "دقيقة" : n === 2 ? "دقيقتين" : n >= 3 && n <= 10 ? "دقايق" : "دقيقة");
+    return h > 0
+      ? { big: String(h), small: `س ${String(m % 60).padStart(2, "0")} ${mins(m % 60)}` }
+      : { big: String(m), small: mins(m) };
   }
   return h > 0 ? { big: String(h), small: `h ${String(m % 60).padStart(2, "0")}m` } : { big: String(m), small: "m" };
 }
-export const durText = (ms: number) => { const d = dur(ms); return `${d.big}${d.small}`; };
+export const durText = (ms: number) => { const d = dur(ms); return locale() === "ar" ? `${d.big} ${d.small}` : `${d.big}${d.small}`; };
 
 export function hm(secs: number): string {
   const h = Math.floor(secs / 3600), m = Math.round((secs % 3600) / 60);

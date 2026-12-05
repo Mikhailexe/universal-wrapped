@@ -582,13 +582,30 @@ html[dir="rtl"] .p-nav button {
   padding-bottom: 3px;
   text-transform: none;
 }
+/* A sentence belongs in the text face. Aref Ruqaa is the display face: at 22px its swashes make an
+   ordinary word ambiguous, and a reader should never have to squint at a caption. */
+html[dir="rtl"] .p-ital,
+html[dir="rtl"] .p-note,
+html[dir="rtl"] .p-empty,
+html[dir="rtl"] .p-kv .note,
+html[dir="rtl"] .p-msg {
+  font-family: "UW Arabic Text", "Space Grotesk", system-ui, sans-serif;
+  font-style: normal;
+}
+html[dir="rtl"] .p-ital { font-size: 19px; line-height: 1.5; }
+/* A value and its unit are one phrase: the number takes the unit with it rather than leaving it
+   behind on the next line of a narrow cell. */
+.p-cover-grid b { white-space: nowrap; }
 html[dir="rtl"] .p-top { gap: 20px; }
 html[dir="rtl"] .p-top .t-pill { letter-spacing: 0; line-height: 1.5; padding-block: 3px; }
 
 /* Tracking is a Latin device: a letter-spaced Arabic word falls apart into loose letters, because
    the gap lands between joined glyphs. Arabic takes none, and the tracked capitals of the furniture
    get theirs back by name. */
-html[dir="rtl"] * { letter-spacing: normal; }
+/* It has to beat the tracking a component sets inline, so the reset is important and the Latin
+   furniture below is granted its tracking back by name, also important. Anything else that sets
+   tracking in a style attribute cannot break an Arabic word. */
+html[dir="rtl"] * { letter-spacing: normal !important; }
 html[dir="rtl"] .p-mark,
 html[dir="rtl"] .t-pill,
 html[dir="rtl"] .p-mono,
@@ -596,4 +613,4 @@ html[dir="rtl"] code,
 html[dir="rtl"] .p-mast .p-lb,
 html[dir="rtl"] .p-foot .p-lb,
 html[dir="rtl"] .p-ledger th,
-html[dir="rtl"] .p-contents .f { letter-spacing: 0.14em; }
+html[dir="rtl"] .p-contents .f { letter-spacing: 0.14em !important; }

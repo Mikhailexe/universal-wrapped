@@ -182,7 +182,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
               <div className="p-hero">
                 <b className="p-num">
                   {hero && hero.value !== null
-                    ? hero.kind === "ms" ? <><Count to={Number(dur(hero.value).big)} /><small style={{ fontSize: "0.34em", fontFamily: '"Space Mono", monospace', letterSpacing: 0 }}>{dur(hero.value).small}</small></>
+                    ? hero.kind === "ms" ? <><Count to={Number(dur(hero.value).big)} /><small style={{ fontSize: "0.34em", fontFamily: '"Space Mono", "UW Arabic Text", monospace', letterSpacing: 0 }}>{dur(hero.value).small}</small></>
                     : hero.kind === "hour" ? hourLabel(hero.value)
                     : <Count to={hero.value} />
                     : "-"}
