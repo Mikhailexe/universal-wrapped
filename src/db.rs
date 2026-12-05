@@ -187,6 +187,12 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             color TEXT NOT NULL,
             created_at TEXT NOT NULL
         );
+        -- Sites he took off the sheet. The visits stay in the database; this only keeps the host
+        -- out of every list until he puts it back.
+        CREATE TABLE IF NOT EXISTS web_hidden (
+            host TEXT PRIMARY KEY,
+            created_at TEXT NOT NULL
+        );
         -- The names he gave the apps the tracker sees, keyed by the raw app key the tracker wrote.
         -- No row means the built-in name is used.
         CREATE TABLE IF NOT EXISTS app_names (

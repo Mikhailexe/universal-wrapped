@@ -83,6 +83,8 @@ pub fn add(conn: &Connection, host: &str, name: &str, color: &str) -> Result<(),
     if !valid_color(&color) {
         return Err("Pick a colour like #8957e5.".to_string());
     }
+    // Naming a site puts it back on the sheet, whatever he had hidden earlier.
+    let _ = show(conn, &host);
     conn.execute(
         "INSERT INTO web_sites (host, name, color, created_at) VALUES (?1, ?2, ?3, ?4)
          ON CONFLICT(host) DO UPDATE SET name = excluded.name, color = excluded.color",
@@ -92,10 +94,51 @@ pub fn add(conn: &Connection, host: &str, name: &str, color: &str) -> Result<(),
     Ok(())
 }
 
+/// Take a site off the sheet. The reports keep arriving and the visits stay; this only keeps the
+/// host out of the lists, and it stays out until he puts it back.
 pub fn remove(conn: &Connection, host: &str) -> Result<(), String> {
-    conn.execute("DELETE FROM web_sites WHERE host = ?1", params![host.trim().to_ascii_lowercase()])
+    let host = host.trim().to_ascii_lowercase();
+    if host.is_empty() {
+        return Err("Which site?".to_string());
+    }
+    conn.execute(
+        "INSERT OR REPLACE INTO web_hidden (host, created_at) VALUES (?1, ?2)",
+        params![host, chrono::Utc::now().to_rfc3339()],
+    )
+    .map_err(|e| e.to_string())?;
+    conn.execute("DELETE FROM web_sites WHERE host = ?1", params![host])
         .map_err(|e| e.to_string())?;
     Ok(())
+}
+
+/// Put a site back on the sheet.
+pub fn show(conn: &Connection, host: &str) -> Result<(), String> {
+    conn.execute("DELETE FROM web_hidden WHERE host = ?1", params![host.trim().to_ascii_lowercase()])
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// A stable colour per host, so a site he never named still prints in the same colour every time.
+fn color_for(host: &str) -> &'static str {
+    const PALETTE: [&str; 8] = [
+        "#1db954", "#ff2d2d", "#8957e5", "#4c9dff", "#e8a33d", "#3dd6b5", "#e0526b", "#9aa7b8",
+    ];
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in host.bytes() {
+        h ^= b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    PALETTE[(h % PALETTE.len() as u64) as usize]
+}
+
+fn hidden_hosts(conn: &Connection) -> Vec<String> {
+    let mut v = Vec::new();
+    if let Ok(mut st) = conn.prepare("SELECT host FROM web_hidden") {
+        if let Ok(rows) = st.query_map([], |r| r.get::<_, String>(0)) {
+            v = rows.flatten().collect();
+        }
+    }
+    v
 }
 
 // --- favicons -------------------------------------------------------------------------------
@@ -309,19 +352,45 @@ fn minutes_since(conn: &Connection, from: i64) -> HashMap<String, i64> {
     out
 }
 
-/// What the Sites card and the Data page need: the sites he chose, and the ones worth offering.
+/// What the Sites card and the Data page need: every site the extension reported, and the ones he
+/// took off the sheet so he can put them back. Reporting a site is enough to be tracked: a row in
+/// web_sites only adds a chosen name and colour.
 pub fn json(conn: &Connection) -> Value {
     let now = chrono::Local::now().timestamp();
     let today = minutes_since(conn, midnight(now));
     let week = minutes_since(conn, now - 7 * 86400);
 
-    let mut sites: Vec<Value> = Vec::new();
+    let hidden = hidden_hosts(conn);
+    let mut named: Vec<(String, String, String)> = Vec::new();
     if let Ok(mut st) = conn.prepare("SELECT host, name, color FROM web_sites ORDER BY name") {
         let rows = st.query_map([], |r| {
             Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))
         });
         if let Ok(rows) = rows {
             for (host, name, color) in rows.flatten() {
+                if !hidden.contains(&host) {
+                    named.push((host, name, color));
+                }
+            }
+        }
+    }
+    // Every host the extension reported in the last week is tracked. Its own host is the name
+    // until he types another one: that is the address he saw, not a guess at a brand.
+    let mut extra: Vec<String> = week
+        .keys()
+        .filter(|h| !hidden.contains(h) && !named.iter().any(|n| &n.0 == *h))
+        .cloned()
+        .collect();
+    extra.sort();
+    for host in extra {
+        named.push((host.clone(), host.clone(), color_for(&host).to_string()));
+    }
+    named.sort_by(|a, b| a.1.to_lowercase().cmp(&b.1.to_lowercase()));
+
+    let mut sites: Vec<Value> = Vec::new();
+    {
+        {
+            for (host, name, color) in named {
                 let last: Option<i64> = conn
                     .query_row("SELECT MAX(minute) FROM web_visits WHERE host = ?1", params![host], |r| r.get(0))
                     .ok()
@@ -343,11 +412,10 @@ pub fn json(conn: &Connection) -> Value {
         }
     }
 
-    let tracked: Vec<String> = sites.iter().filter_map(|s| s["host"].as_str().map(String::from)).collect();
-    let mut seen: Vec<(String, i64)> = week
+    // The ones he took off the sheet, so the page can offer them back.
+    let mut seen: Vec<(String, i64)> = hidden
         .iter()
-        .filter(|(h, _)| !tracked.contains(h))
-        .map(|(h, n)| (h.clone(), *n))
+        .map(|h| (h.clone(), week.get(h).copied().unwrap_or(0)))
         .collect();
     seen.sort_by(|a, b| b.1.cmp(&a.1));
     seen.truncate(12);
@@ -422,7 +490,8 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE web_visits (minute INTEGER NOT NULL, host TEXT NOT NULL, url TEXT, title TEXT, PRIMARY KEY (minute, host));
-             CREATE TABLE web_sites (host TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, created_at TEXT NOT NULL);",
+             CREATE TABLE web_sites (host TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, created_at TEXT NOT NULL);
+             CREATE TABLE web_hidden (host TEXT PRIMARY KEY, created_at TEXT NOT NULL);",
         )
         .unwrap();
         let ts = 1_800_000_000;
@@ -456,11 +525,39 @@ mod tests {
     }
 
     #[test]
+    fn a_reported_site_is_tracked_and_a_hidden_one_can_come_back() {
+        let conn = Connection::open_in_memory().unwrap();
+        crate::db::init(&conn).unwrap();
+        let now = chrono::Utc::now().timestamp();
+        record(&conn, "https://www.youtube.com/watch?v=x", "A video - YouTube", now).unwrap();
+        let v = json(&conn);
+        let hosts: Vec<&str> = v["sites"].as_array().unwrap().iter().filter_map(|s| s["host"].as_str()).collect();
+        assert!(hosts.contains(&"youtube.com"), "a reported host is tracked without being named: {:?}", hosts);
+        let row = v["sites"].as_array().unwrap().iter().find(|s| s["host"] == "youtube.com").unwrap().clone();
+        assert_eq!(row["name"], "youtube.com");
+        assert!(row["color"].as_str().unwrap().starts_with('#'));
+
+        remove(&conn, "youtube.com").unwrap();
+        let v = json(&conn);
+        let hosts: Vec<&str> = v["sites"].as_array().unwrap().iter().filter_map(|s| s["host"].as_str()).collect();
+        assert!(!hosts.contains(&"youtube.com"), "a hidden site is off the sheet");
+        assert_eq!(v["seen"][0]["host"], "youtube.com", "and is offered back");
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM web_visits", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1, "hiding is presentation only");
+
+        show(&conn, "youtube.com").unwrap();
+        let v = json(&conn);
+        let hosts: Vec<&str> = v["sites"].as_array().unwrap().iter().filter_map(|s| s["host"].as_str()).collect();
+        assert!(hosts.contains(&"youtube.com"), "and comes back when he asks");
+    }
+
+    #[test]
     fn adding_a_site_checks_the_colour_and_cleans_the_host() {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch(
             "CREATE TABLE web_visits (minute INTEGER NOT NULL, host TEXT NOT NULL, url TEXT, title TEXT, PRIMARY KEY (minute, host));
-             CREATE TABLE web_sites (host TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, created_at TEXT NOT NULL);",
+             CREATE TABLE web_sites (host TEXT PRIMARY KEY, name TEXT NOT NULL, color TEXT NOT NULL, created_at TEXT NOT NULL);
+             CREATE TABLE web_hidden (host TEXT PRIMARY KEY, created_at TEXT NOT NULL);",
         )
         .unwrap();
         assert!(add(&conn, "kick", "Kick", "#53fc18").is_err(), "not a domain");

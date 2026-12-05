@@ -241,9 +241,10 @@ function Sites() {
     await post("/api/sites", JSON.stringify({ host: s.host, name: patch.name ?? s.name, color: patch.color ?? s.color }), "application/json");
     load();
   };
-  const track = async (host: string) => {
-    const first = host.split(".")[0];
-    await post("/api/sites", JSON.stringify({ host, name: first.charAt(0).toUpperCase() + first.slice(1), color: "#8957e5" }), "application/json");
+  /* Every reported site is tracked already. The list is where he takes one off the sheet, and this
+     is where he puts it back: hiding keeps the visits and only stops the printing. */
+  const restore = async (host: string) => {
+    await post("/api/sites/show", JSON.stringify({ host }), "application/json");
     load();
   };
   const drop = async (host: string) => {
@@ -296,12 +297,12 @@ function Sites() {
             <span className="s">{s.host} · {s.today_minutes} min today · {s.week_minutes} min in 7 days</span>
           </div>
           <input className="p-swatch-input" type="color" defaultValue={s.color} onChange={(e) => save(s, { color: e.target.value })} title="Colour for this site" />
-          <button className="p-btn p-btn-sm" onClick={() => drop(s.host)} title="Stop tracking this site">Remove</button>
+          <button className="p-btn p-btn-sm" onClick={() => drop(s.host)} title="Take this site off the sheet. Its visits stay in the database.">Hide</button>
         </div>
       ))}
       {seen.length > 0 && (
         <>
-          <div className="p-lb p-lb-2" style={{ marginTop: 16 }}>Seen but not tracked</div>
+          <div className="p-lb p-lb-2" style={{ marginTop: 16 }}>Hidden from the sheet</div>
           {seen.map((h) => (
             <div className="p-listrow" key={h.host}>
               <i className="p-swatch" style={{ border: "1px solid var(--l3)" }} />
@@ -309,7 +310,7 @@ function Sites() {
                 <div className="t">{h.host}</div>
                 <span className="s">{h.week_minutes} min in 7 days</span>
               </div>
-              <button className="p-btn p-btn-sm" onClick={() => track(h.host)}>Track</button>
+              <button className="p-btn p-btn-sm" onClick={() => restore(h.host)}>Restore</button>
             </div>
           ))}
         </>

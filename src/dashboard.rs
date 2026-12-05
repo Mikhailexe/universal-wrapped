@@ -413,6 +413,7 @@ fn handle(conn: &Connection, mut s: TcpStream) {
         }
         if path0 == "/api/sites"
             || path0 == "/api/sites/remove"
+            || path0 == "/api/sites/show"
             || path0 == "/api/ext/visit"
             || path0 == "/api/sites/icon"
             || path0 == "/api/app-names"
@@ -480,6 +481,10 @@ fn handle(conn: &Connection, mut s: TcpStream) {
                         json!({"ok": false, "error": "theme must be dark or light"})
                     }
                 }
+                "/api/sites/show" => match crate::sites::show(conn, v["host"].as_str().unwrap_or("")) {
+                    Ok(()) => json!({"ok": true, "message": "Site is back on the sheet."}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                },
                 "/api/settings" => {
                     let key = v["key"].as_str().unwrap_or("");
                     let value = v["value"].as_str().unwrap_or("");
