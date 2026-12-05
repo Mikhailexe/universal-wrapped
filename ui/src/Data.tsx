@@ -313,6 +313,14 @@ function Sites() {
   );
 }
 
+const SCOPE_KEY: Record<string, Key> = {
+  all: "data.scopeAll",
+  screen: "data.scopeScreen",
+  spotify: "data.scopeSpotify",
+  youtube: "data.scopeYoutube",
+  github: "data.scopeGithub",
+};
+
 export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrapped" | "data") => void }) {
   const [info, setInfo] = useState<Info>(null);
   const [gh, setGh] = useState<GhLive | null>(null);
@@ -467,7 +475,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
           <>
             <div className="p-kvrow">
               <div className="p-kv">
-                <span className="k">Location</span>
+                <span className="k">{t("data.location")}</span>
                 <i className="lead" />
                 <span className="v p-mono" style={{ fontSize: 11.5 }}>{String(info.path)}</span>
               </div>
@@ -487,40 +495,40 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
             </div>
           </>
         ) : (
-          <div className="p-empty">Loading…</div>
+          <div className="p-empty">{t("data.loading")}</div>
         )}
       </section>
 
       <section className="p-sec p-wide">
         <div className="p-sechead">
-          <span className="p-lb">06 / Export or delete</span>
-          <span className="p-lb p-lb-2">deleting cannot be undone</span>
+          <span className="p-lb">{t("data.exportHead")}</span>
+          <span className="p-lb p-lb-2">{t("data.deleteWarn")}</span>
         </div>
         <div className="p-grid2">
           <div>
             <p className="p-lede" style={{ marginTop: 0 }}>
-              One JSON file with everything collected.
+              {t("data.exportLede")}
             </p>
             <div className="p-formrow">
-              <a className="p-btn" href="/api/export">Export my data (JSON)</a>
+              <a className="p-btn" href="/api/export">{t("data.exportBtn")}</a>
             </div>
           </div>
           <div className="p-plate" style={{ borderColor: "var(--acc)" }}>
-            <h3>Delete</h3>
-            <p>Type DELETE to unlock. The export is the only copy you keep.</p>
+            <h3>{t("data.deleteHead")}</h3>
+            <p>{t("data.deleteHint")}</p>
             <select className="p-sel" value={scope} onChange={(e) => setScope(e.target.value)}>
-              <option value="all">All collected data</option>
-              <option value="screen">Screen time samples</option>
-              <option value="spotify">Spotify plays</option>
-              <option value="youtube">YouTube watches</option>
-              <option value="github">GitHub data</option>
+              <option value="all">{t("data.scopeAll")}</option>
+              <option value="screen">{t("data.scopeScreen")}</option>
+              <option value="spotify">{t("data.scopeSpotify")}</option>
+              <option value="youtube">{t("data.scopeYoutube")}</option>
+              <option value="github">{t("data.scopeGithub")}</option>
             </select>
-            <input className="p-in" style={{ marginTop: 10 }} placeholder="type DELETE" value={confirm} onChange={(e) => setConfirm(e.target.value)} />
+            <input className="p-in" style={{ marginTop: 10 }} placeholder={t("data.deleteType")} value={confirm} onChange={(e) => setConfirm(e.target.value)} />
             <label className="p-lb" style={{ display: "flex", gap: 8, alignItems: "center", marginTop: 12, textTransform: "none", letterSpacing: "0.02em", fontFamily: '"Space Grotesk", system-ui, sans-serif', fontSize: 11.5 }}>
-              <input type="checkbox" checked={importsToo} onChange={(e) => setImportsToo(e.target.checked)} /> also delete the raw copies in the imports folder
+              <input type="checkbox" checked={importsToo} onChange={(e) => setImportsToo(e.target.checked)} /> {t("data.alsoRaw")}
             </label>
             <div className="p-formrow">
-              <button className="p-btn p-btn-acc" disabled={confirm !== "DELETE"} onClick={del}>Delete {scope === "all" ? "everything" : scope}</button>
+              <button className="p-btn p-btn-acc" disabled={confirm !== "DELETE"} onClick={del}>{tf("data.deleteBtn", { what: scope === "all" ? t("data.deleteEverything") : t(SCOPE_KEY[scope]) })}</button>
             </div>
             <Note m={delMsg} />
           </div>
@@ -528,10 +536,10 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
       </section>
 
       <div className="p-foot">
-        <p><span className="p-lb">Where it lives</span>One SQLite file on this PC. The desktop app uses wrapped.db next to the exe when there is one, otherwise the file under AppData.</p>
-        <p><span className="p-lb">What is sent</span>GitHub requests go to GitHub and nowhere else. The extension posts the site in front to this app only. Nothing else leaves the machine.</p>
-        <p><span className="p-lb">Imports</span>Read once, written into the database. The raw copies stay in the imports folder until you delete them here.</p>
-        <p><span className="p-lb">Not available</span>YouTube watch time, app time before tracking, other devices.</p>
+        <p><span className="p-lb">{t("data.footLiveLb")}</span>{t("data.footLive")}</p>
+        <p><span className="p-lb">{t("data.footSentLb")}</span>{t("data.footSent")}</p>
+        <p><span className="p-lb">{t("data.footImportsLb")}</span>{t("data.footImports")}</p>
+        <p><span className="p-lb">{t("data.footMissingLb")}</span>{t("data.footMissing")}</p>
       </div>
 
       <Wordmark />
