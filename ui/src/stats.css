@@ -101,6 +101,7 @@
 .d-btn:disabled { opacity:.5; cursor:default; }
 .d-in { padding:9px 12px; border-radius:10px; border:1px solid rgba(255,255,255,.2); background:rgba(0,0,0,.25); color:#fff; font:inherit; }
 .d-ok { color:#7ee2a0; font-size:14px; } .d-err { color:#ff8a8a; font-size:14px; }
+.d-note { color:#9fb0c8; font-size:13px; margin-top:8px; line-height:1.5; }
 .d-info code { word-break:break-all; }
 
 /* Missing data must never look like zero: the banner explains it, the strip shows what the

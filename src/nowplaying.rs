@@ -188,6 +188,7 @@ pub fn store(conn: &Connection, w: &Write) -> rusqlite::Result<()> {
 
 /// Browsers report a media session while a page plays something; the session's app is the browser,
 /// so YouTube is recognised by the browser app plus the window title the tracker already reads.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn is_browser(id: &str) -> bool {
     let id = id.to_lowercase();
     ["chrome", "chromium", "edge", "firefox", "brave", "opera", "vivaldi", "zen"]
@@ -198,6 +199,7 @@ fn is_browser(id: &str) -> bool {
 /// True when a window title looks like a YouTube page. Browsers put their own name after the page
 /// title ("Song - YouTube - Google Chrome", "Song - YouTube Music - Microsoft Edge"), so the marker
 /// is looked for anywhere in the title, not only at the end.
+#[cfg_attr(not(windows), allow(dead_code))]
 fn is_youtube_window(title: &str) -> bool {
     let t = title.trim();
     ["- YouTube", "– YouTube", "— YouTube"].iter().any(|m| t.contains(m))

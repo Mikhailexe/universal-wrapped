@@ -1,4 +1,5 @@
 pub mod autostart;
+pub mod autosync;
 pub mod dashboard;
 pub mod db;
 pub mod export;

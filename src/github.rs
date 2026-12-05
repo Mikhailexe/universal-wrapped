@@ -400,6 +400,149 @@ pub fn sync(
     })
 }
 
+/// What one cheap refresh did.
+pub struct LightStats {
+    pub events_stored: usize,
+    pub commits_stored: usize,
+    pub repos: usize,
+}
+
+/// The cheap refresh the background loop runs every few minutes: the newest events, the repo list,
+/// and commits for the repos pushed most recently. Languages and the full history are left to the
+/// full sync, which runs far less often, so the API budget lasts.
+pub fn sync_light(
+    conn: &Connection,
+    client: &Client,
+    username: &str,
+    commit_repos: usize,
+    days: u32,
+) -> Result<LightStats, GhError> {
+    if !valid_username(username) {
+        return Err(err(None, format!("'{}' is not a valid GitHub username.", username)));
+    }
+    let own_account = client.has_token() && client.authenticated_user()?.as_deref() == Some(username);
+
+    // One page of events is the newest 100 things that happened, which is all a refresh needs.
+    let mut events_stored = 0usize;
+    let v = client.get(&format!("/users/{}/events?per_page=100&page=1", username))?;
+    for ev in v.as_array().cloned().unwrap_or_default() {
+        let id = match ev.get("id").and_then(Value::as_str) {
+            Some(s) if !s.is_empty() => s,
+            _ => continue,
+        };
+        let kind = ev.get("type").and_then(Value::as_str).unwrap_or("?");
+        let repo = ev.pointer("/repo/name").and_then(Value::as_str).unwrap_or("?");
+        let created = ev.get("created_at").and_then(Value::as_str).unwrap_or("");
+        events_stored += conn
+            .execute(
+                "INSERT OR IGNORE INTO github_events (id, kind, repo, created_at, week)
+                 VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, kind, repo, created, util::iso_week(created)],
+            )
+            .map_err(|e| err(None, e.to_string()))?;
+    }
+
+    let path = if own_account {
+        "/user/repos?per_page=100&page=1&affiliation=owner,collaborator,organization_member&sort=pushed&direction=desc".to_string()
+    } else {
+        format!("/users/{}/repos?per_page=100&page=1&sort=pushed&direction=desc", username)
+    };
+    let repos = client.get(&path)?.as_array().cloned().unwrap_or_default();
+    let mut recent: Vec<String> = Vec::new();
+    for r in &repos {
+        let full = r.get("full_name").and_then(Value::as_str).unwrap_or_default();
+        if full.is_empty() {
+            continue;
+        }
+        let fork = r.get("fork").and_then(Value::as_bool).unwrap_or(false);
+        let private = r.get("private").and_then(Value::as_bool).unwrap_or(false);
+        let language = r.get("language").and_then(Value::as_str);
+        let stars = r.get("stargazers_count").and_then(Value::as_i64).unwrap_or(0);
+        let pushed = r.get("pushed_at").and_then(Value::as_str).unwrap_or("");
+        conn.execute(
+            "INSERT INTO github_repos (full_name, private, fork, language, stargazers, pushed_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+             ON CONFLICT(full_name) DO UPDATE SET private=excluded.private, fork=excluded.fork,
+               language=excluded.language, stargazers=excluded.stargazers, pushed_at=excluded.pushed_at",
+            params![full, private as i64, fork as i64, language, stars, pushed],
+        )
+        .map_err(|e| err(None, e.to_string()))?;
+        if !fork && recent.len() < commit_repos {
+            recent.push(full.to_string());
+        }
+    }
+
+    // Commits only for those recent repos, two pages each: a push shows up within minutes without
+    // walking every repo the account has.
+    let since = (Utc::now() - chrono::Duration::days(days as i64)).format("%Y-%m-%dT%H:%M:%SZ");
+    let mut commits_stored = 0usize;
+    for full in &recent {
+        for page in 1..=2u32 {
+            let p = format!(
+                "/repos/{}/commits?author={}&since={}&per_page=100&page={}",
+                full, username, since, page
+            );
+            let v = match client.get(&p) {
+                Ok(v) => v,
+                Err(e) if e.status == Some(409) => break,
+                Err(e) => return Err(e),
+            };
+            let arr = v.as_array().cloned().unwrap_or_default();
+            if arr.is_empty() {
+                break;
+            }
+            for c in &arr {
+                let sha = match c.get("sha").and_then(Value::as_str) {
+                    Some(s) if !s.is_empty() => s,
+                    _ => continue,
+                };
+                let date = c.pointer("/commit/author/date").and_then(Value::as_str).unwrap_or("");
+                let message = c
+                    .pointer("/commit/message")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .lines()
+                    .next()
+                    .unwrap_or("")
+                    .chars()
+                    .take(120)
+                    .collect::<String>();
+                commits_stored += conn
+                    .execute(
+                        "INSERT OR IGNORE INTO github_commits (repo, sha, committed_at, week, message)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![full, sha, date, util::iso_week(date), message],
+                    )
+                    .map_err(|e| err(None, e.to_string()))?;
+            }
+            if arr.len() < 100 {
+                break;
+            }
+        }
+    }
+
+    let mode = if own_account {
+        "token (own account, private repos included)"
+    } else if client.has_token() {
+        "token (public data of the given user)"
+    } else {
+        "no token (public data only)"
+    };
+    conn.execute(
+        "INSERT INTO github_sync (id, username, synced_at, mode) VALUES (1, ?1, ?2, ?3)
+         ON CONFLICT(id) DO UPDATE SET username=excluded.username, synced_at=excluded.synced_at, mode=excluded.mode",
+        params![username, Utc::now().to_rfc3339(), mode],
+    )
+    .map_err(|e| err(None, e.to_string()))?;
+    Ok(LightStats { events_stored, commits_stored, repos: repos.len() })
+}
+
+/// The token the background refresh uses, if the user set one. A stored token (encrypted for this
+/// Windows account) is a later step; without one the refresh runs in public mode.
+pub fn env_token() -> Option<String> {
+    std::env::var("GITHUB_TOKEN").ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
 pub struct Summary {
     pub username: String,
     pub synced_at: String,

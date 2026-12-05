@@ -109,7 +109,13 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
     match path {
         "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
         "/api/info" => ("200 OK", "application/json; charset=utf-8", db_info(conn).to_string()),
-        "/api/status" => ("200 OK", "application/json; charset=utf-8", crate::tracker::status_json().to_string()),
+        "/api/status" => {
+            let mut v = crate::tracker::status_json();
+            if let Some(o) = v.as_object_mut() {
+                o.insert("github".to_string(), crate::autosync::status_json());
+            }
+            ("200 OK", "application/json; charset=utf-8", v.to_string())
+        }
         "/api/recap" => match parse_scope(query).and_then(|s| recap_json(conn, s, 8)) {
             Ok(v) => ("200 OK", "application/json; charset=utf-8", v.to_string()),
             Err(e) => ("400 Bad Request", "application/json; charset=utf-8", json!({"error": e}).to_string()),
@@ -324,6 +330,8 @@ pub fn serve_path(db_path: &str, port: u16) -> Result<(), String> {
 /// Every request gets its own connection on its own thread, so a big import does not freeze the
 /// page (SQLite WAL lets readers continue).
 pub fn serve_listener(listener: TcpListener, db_path: &str) -> Result<(), String> {
+    // GitHub keeps itself up to date while the app is open: there is no push channel to receive.
+    crate::autosync::spawn_once(db_path);
     for mut stream in listener.incoming().flatten() {
         let p = db_path.to_string();
         std::thread::spawn(move || match crate::db::open(&p) {

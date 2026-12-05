@@ -2,6 +2,13 @@ import { useEffect, useRef, useState } from "react";
 
 type Msg = { ok: boolean; text: string } | null;
 type Info = Record<string, number | string> | null;
+type GhLive = { mode: string; refresh_minutes: number; last_ok_s_ago: number | null; error: string; busy: boolean };
+
+function ago(s: number): string {
+  if (s < 60) return `${s} s ago`;
+  if (s < 3600) return `${Math.round(s / 60)} min ago`;
+  return `${Math.round(s / 3600)} h ago`;
+}
 
 async function post(url: string, body: BodyInit, ctype?: string): Promise<{ ok: boolean; text: string }> {
   try {
@@ -42,6 +49,7 @@ function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: 
 
 export default function DataView({ onBack }: { onBack: () => void }) {
   const [info, setInfo] = useState<Info>(null);
+  const [gh, setGh] = useState<GhLive | null>(null);
   const [user, setUser] = useState("");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
@@ -61,6 +69,13 @@ export default function DataView({ onBack }: { onBack: () => void }) {
     fetch("/api/info").then((r) => r.json()).then((d) => setInfo(d.db ?? null)).catch(() => setInfo(null));
   };
   useEffect(refresh, []);
+  // GitHub refreshes itself while the app is open; this line says how and when it last worked.
+  useEffect(() => {
+    const load = () => fetch("/api/status").then((r) => r.json()).then((d) => setGh(d.github ?? null)).catch(() => setGh(null));
+    load();
+    const t = setInterval(load, 20000);
+    return () => clearInterval(t);
+  }, []);
   const sync = async () => {
     setBusy(true);
     setMsg(null);
@@ -88,6 +103,14 @@ export default function DataView({ onBack }: { onBack: () => void }) {
           <input className="d-in" type="password" placeholder="Token (optional, not saved)" value={token} onChange={(e) => setToken(e.target.value)} />
           <button className="d-btn" disabled={busy || !user.trim()} onClick={sync}>{busy ? "Syncing…" : "Sync GitHub"}</button>
           {msg && <div className={msg.ok ? "d-ok" : "d-err"}>{msg.text}</div>}
+          {gh && gh.mode !== "not set up" && (
+            <div className="d-note">
+              Live: {gh.mode}, every {gh.refresh_minutes} min.
+              {gh.last_ok_s_ago != null ? ` Last sync ${ago(gh.last_ok_s_ago)}.` : " No sync yet."}
+              {gh.busy ? " Syncing now…" : ""}
+              {gh.error ? ` Problem: ${gh.error}` : ""}
+            </div>
+          )}
         </section>
         <FileCard title="Add an old wrapped.db" kind="db" accept=".db,.sqlite" onDone={refresh}
           hint="Merge data from a wrapped.db you made earlier. Existing data is kept, duplicates are skipped." />
