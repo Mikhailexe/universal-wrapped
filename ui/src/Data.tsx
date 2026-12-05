@@ -190,7 +190,31 @@ function AppNames() {
           )}
         </div>
       ))}
+      <MediaProbe />
     </section>
+  );
+}
+
+/** What the Windows media session reports, line by line. Read-only: it exists so a browser that
+ *  plays something but reports nothing can be told apart from one that reports the wrong thing. */
+function MediaProbe() {
+  const [lines, setLines] = useState<string[]>([]);
+  const [err, setErr] = useState("");
+  const load = () =>
+    fetch("/api/media")
+      .then((r) => r.json())
+      .then((d) => { setLines(d.lines ?? []); setErr(d.error ?? ""); })
+      .catch((e: Error) => setErr(e.message));
+  useEffect(() => { load(); }, []);
+  return (
+    <div className="p-note">
+      <b>Media session.</b> What Windows reports right now, one line per player.{" "}
+      <button className="p-btn p-btn-sm" onClick={load}>Read again</button>
+      {err && <p className="p-empty">{err}</p>}
+      {lines.map((l, i) => (
+        <p key={i} className="p-mono" style={{ margin: "5px 0 0", fontSize: 10.5, lineHeight: 1.5, overflowWrap: "anywhere" }}>{l}</p>
+      ))}
+    </div>
   );
 }
 

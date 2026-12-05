@@ -204,6 +204,19 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
             }
             ("200 OK", "application/json; charset=utf-8", v.to_string())
         }
+        // What Windows says about every media session right now. The only way to tell a browser
+        // that publishes nothing from one that publishes the wrong thing.
+        "/api/media" => {
+            let (lines, error) = match crate::nowplaying::probe() {
+                Ok(lines) => (lines, None),
+                Err(e) => (Vec::new(), Some(e)),
+            };
+            (
+                "200 OK",
+                "application/json; charset=utf-8",
+                json!({"lines": lines, "error": error}).to_string(),
+            )
+        }
         "/api/recap" => match parse_scope(query).and_then(|s| recap_json(conn, s, 8)) {
             Ok(v) => ("200 OK", "application/json; charset=utf-8", v.to_string()),
             Err(e) => ("400 Bad Request", "application/json; charset=utf-8", json!({"error": e}).to_string()),
