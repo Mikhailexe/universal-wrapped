@@ -1,3 +1,4 @@
+pub mod activitywatch;
 pub mod appnames;
 pub mod autostart;
 pub mod autosync;

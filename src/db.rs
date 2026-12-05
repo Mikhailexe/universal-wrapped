@@ -75,7 +75,8 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             id INTEGER PRIMARY KEY,
             ts INTEGER NOT NULL,      -- unix seconds (UTC)
             app TEXT NOT NULL,        -- exe name, e.g. chrome.exe
-            title TEXT NOT NULL       -- window title
+            title TEXT NOT NULL,      -- window title
+            source TEXT NOT NULL DEFAULT 'live' -- 'live' = this app's tracker, 'activitywatch' = imported history
         );
         CREATE INDEX IF NOT EXISTS idx_samples_ts ON samples(ts);
         CREATE TABLE IF NOT EXISTS github_events (
@@ -170,6 +171,14 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             created_at TEXT NOT NULL
         );",
     )?;
+    // Same treatment for samples: rows imported from ActivityWatch are marked so they can be
+    // replaced on a re-import and told apart from what this app recorded itself.
+    let has_sample_source: bool = conn
+        .query_row("SELECT COUNT(*) FROM pragma_table_info('samples') WHERE name='source'", [], |r| r.get::<_, i64>(0))
+        .map(|n| n > 0)?;
+    if !has_sample_source {
+        conn.execute_batch("ALTER TABLE samples ADD COLUMN source TEXT NOT NULL DEFAULT 'live';")?;
+    }
     // 'live' = recorded by the local tracker, 'export' = from a Spotify export (older rows too).
     let has_source: bool = conn
         .query_row("SELECT COUNT(*) FROM pragma_table_info('spotify_plays') WHERE name='source'", [], |r| r.get::<_, i64>(0))
@@ -189,7 +198,7 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
 
 pub fn insert_sample(conn: &Connection, ts: i64, app: &str, title: &str) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO samples (ts, app, title) VALUES (?1, ?2, ?3)",
+        "INSERT INTO samples (ts, app, title, source) VALUES (?1, ?2, ?3, 'live')",
         params![ts, app, title],
     )?;
     Ok(())

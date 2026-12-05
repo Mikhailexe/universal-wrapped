@@ -56,6 +56,81 @@ function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: 
   );
 }
 
+const day = (ts: number) =>
+  ts ? new Date(ts * 1000).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" }) : "-";
+
+type AwState = {
+  status: { connected: boolean; error?: string; version?: string; window_buckets: string[]; afk_buckets: string[] };
+  imported: { rows: number; from: number; to: number };
+};
+
+function ActivityWatch({ onDone }: { onDone: () => void }) {
+  const [d, setD] = useState<AwState | null>(null);
+  const [msg, setMsg] = useState<Msg>(null);
+  const [busy, setBusy] = useState(false);
+  const load = () =>
+    fetch("/api/activitywatch")
+      .then((r) => r.json())
+      .then((j: AwState) => setD(j))
+      .catch(() => setD(null));
+  useEffect(() => {
+    load();
+  }, []);
+  const run = async () => {
+    setBusy(true);
+    const r = await post("/api/activitywatch/import", JSON.stringify({ days: 30 }), "application/json");
+    setBusy(false);
+    setMsg({ ok: r.ok, text: r.text });
+    load();
+    onDone();
+  };
+  const st = d?.status;
+  const im = d?.imported;
+  return (
+    <div className="p-plate" style={{ marginTop: 14 }}>
+      <h3>ActivityWatch</h3>
+      <p>
+        A free app that runs on this PC and keeps its own history of the window in front, including the time before Universal
+        Wrapped was installed. Importing it fills that gap. Where both recorded the same minute this app's own tracker wins, and
+        the stretches you were away from the keyboard are left out.
+      </p>
+      <div className="p-kvrow">
+        <div className="p-kv">
+          <span className="k">Local app</span>
+          <i className="lead" />
+          <span className="v" style={{ fontSize: 12 }}>
+            {st ? (st.connected ? `answering${st.version ? `, version ${st.version}` : ""}` : "not found") : "-"}
+          </span>
+        </div>
+      </div>
+      {st && !st.connected && (
+        <div className="note">
+          {st.error || "Nothing answered on port 5600."} ActivityWatch is a separate free app from activitywatch.net; it has to be
+          installed and running on this PC.
+        </div>
+      )}
+      {im && im.rows > 0 && (
+        <div className="p-kvrow">
+          <div className="p-kv">
+            <span className="k">Imported</span>
+            <i className="lead" />
+            <span className="v p-num" style={{ fontSize: 14 }}>{fmtN(im.rows)}</span>
+          </div>
+          <div className="note">
+            window changes, {day(im.from)} to {day(im.to)}
+          </div>
+        </div>
+      )}
+      <div className="p-formrow">
+        <button className="p-btn" disabled={busy || !st?.connected} onClick={run}>
+          {busy ? "Importing" : "Import the last 30 days"}
+        </button>
+      </div>
+      <Note m={msg} />
+    </div>
+  );
+}
+
 type AppRow = { key: string; name: string; auto: string; secs: number; renamed: boolean };
 type AppData = { apps: AppRow[]; total_secs: number; distinct: number };
 
@@ -304,6 +379,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
           <FileCard title="An older wrapped.db" kind="db" accept=".db,.sqlite" onDone={refresh}
             hint="Merge data from a wrapped.db you made earlier. Existing data is kept, duplicates are skipped." />
         </div>
+        <ActivityWatch onDone={refresh} />
       </section>
 
       <section className="p-sec p-wide">
@@ -438,7 +514,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
         <p><span className="p-lb">Where it lives</span>One SQLite file on this PC. The desktop app uses wrapped.db next to the exe when there is one, otherwise the file under AppData.</p>
         <p><span className="p-lb">What is sent</span>GitHub requests go to GitHub and nowhere else. The extension posts the site in front to this app only. Nothing else leaves the machine.</p>
         <p><span className="p-lb">Imports</span>Read once, written into the database. The raw copies stay in the imports folder until you delete them here.</p>
-        <p><span className="p-lb">Not available</span>Watch time on YouTube, app time before the tracker started, and anything done on another device.</p>
+        <p><span className="p-lb">Not available</span>Watch time on YouTube, app time before the tracker started unless it came from ActivityWatch, and anything done on another device.</p>
       </div>
 
       <Wordmark />

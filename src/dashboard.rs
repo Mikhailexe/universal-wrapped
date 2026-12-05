@@ -114,6 +114,16 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
         "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
         "/api/info" => ("200 OK", "application/json; charset=utf-8", db_info(conn).to_string()),
         "/api/sites" => ("200 OK", "application/json; charset=utf-8", crate::sites::json(conn).to_string()),
+        // ActivityWatch: is the local app running, and how much history has been imported from it.
+        "/api/activitywatch" => (
+            "200 OK",
+            "application/json; charset=utf-8",
+            json!({
+                "status": crate::activitywatch::status(&crate::activitywatch::base()),
+                "imported": crate::activitywatch::summary(conn),
+            })
+            .to_string(),
+        ),
         // Apps seen in the last 30 days, for the rename list on the data page.
         "/api/apps" => (
             "200 OK",
@@ -327,6 +337,7 @@ fn handle(conn: &Connection, mut s: TcpStream) {
             || path0 == "/api/ext/visit"
             || path0 == "/api/sites/icon"
             || path0 == "/api/app-names"
+            || path0 == "/api/activitywatch/import"
         {
             if len > 65536 {
                 return respond(&mut s, "413 Payload Too Large", "application/json; charset=utf-8", &json!({"ok": false, "error": "body too large"}).to_string());
@@ -372,6 +383,13 @@ fn handle(conn: &Connection, mut s: TcpStream) {
                     }
                     Err(e) => json!({"ok": false, "error": e}),
                 },
+                "/api/activitywatch/import" => {
+                    let days = v["days"].as_i64().unwrap_or(30).clamp(1, 3650);
+                    match crate::activitywatch::import(conn, &crate::activitywatch::base(), days) {
+                        Ok(out) => out,
+                        Err(e) => json!({"ok": false, "error": e}),
+                    }
+                }
                 "/api/app-names" => match crate::appnames::set(
                     conn,
                     v["app"].as_str().unwrap_or(""),
