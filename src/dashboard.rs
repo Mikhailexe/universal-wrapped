@@ -188,6 +188,21 @@ Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{}",
     let _ = s.write_all(resp.as_bytes());
 }
 
+fn respond_bytes(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8], cache: &str) {
+    let head = format!(
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\n\
+Content-Security-Policy: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n\
+Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
+        status,
+        ctype,
+        body.len(),
+        cache,
+        CSP
+    );
+    let _ = s.write_all(head.as_bytes());
+    let _ = s.write_all(body);
+}
+
 fn find(h: &[u8], needle: &[u8]) -> Option<usize> {
     h.windows(needle.len()).position(|w| w == needle)
 }
@@ -301,7 +316,7 @@ fn handle(conn: &Connection, mut s: TcpStream) {
             // Never echo the body: it held the token.
             return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
         }
-        if path0 == "/api/sites" || path0 == "/api/sites/remove" || path0 == "/api/ext/visit" {
+        if path0 == "/api/sites" || path0 == "/api/sites/remove" || path0 == "/api/ext/visit" || path0 == "/api/sites/icon" {
             if len > 65536 {
                 return respond(&mut s, "413 Payload Too Large", "application/json; charset=utf-8", &json!({"ok": false, "error": "body too large"}).to_string());
             }
@@ -329,9 +344,30 @@ fn handle(conn: &Connection, mut s: TcpStream) {
                     v["name"].as_str().unwrap_or(""),
                     v["color"].as_str().unwrap_or(""),
                 ) {
-                    Ok(()) => json!({"ok": true, "message": "Site added."}),
+                    Ok(()) => {
+                        // The icon comes from the site itself. Fetching it here would hold the click
+                        // for up to twelve seconds, so it happens in the background and the page
+                        // picks it up on its next refresh.
+                        let host = v["host"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+                        let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
+                        if let Some(path) = conn.path().map(|p| p.to_string()) {
+                            std::thread::spawn(move || {
+                                if let Ok(c) = crate::db::open(&path) {
+                                    let _ = crate::sites::fetch_and_store(&c, &host);
+                                }
+                            });
+                        }
+                        json!({"ok": true, "message": "Site added."})
+                    }
                     Err(e) => json!({"ok": false, "error": e}),
                 },
+                "/api/sites/icon" => {
+                    let host = v["host"].as_str().unwrap_or("").trim().to_ascii_lowercase();
+                    match crate::sites::fetch_and_store(conn, &host) {
+                        Ok(_) => json!({"ok": true, "message": "Icon fetched."}),
+                        Err(e) => json!({"ok": false, "error": format!("No icon could be fetched ({}). The letter tile stays.", e)}),
+                    }
+                }
                 _ => match crate::sites::remove(conn, v["host"].as_str().unwrap_or("")) {
                     Ok(()) => json!({"ok": true, "message": "Site removed."}),
                     Err(e) => json!({"ok": false, "error": e}),
@@ -373,6 +409,40 @@ fn handle(conn: &Connection, mut s: TcpStream) {
         let _ = std::fs::remove_file(&tmp);
         return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
     }
+    if method == "GET" && target.split('?').next() == Some("/api/site-icon") {
+        let host = target
+            .split_once('?')
+            .map(|(_, q)| q)
+            .unwrap_or("")
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("host="))
+            .map(|h| {
+                let plus = h.replace('+', " ");
+                let bytes = plus.clone().into_bytes();
+                let mut out = String::new();
+                let mut i = 0;
+                while i < bytes.len() {
+                    if bytes[i] == b'%' && i + 2 < bytes.len() {
+                        if let Ok(b) = u8::from_str_radix(&plus[i + 1..i + 3], 16) {
+                            out.push(b as char);
+                            i += 3;
+                            continue;
+                        }
+                    }
+                    out.push(bytes[i] as char);
+                    i += 1;
+                }
+                out
+            })
+            .unwrap_or_default();
+        return match crate::sites::icon(conn, &host) {
+            Some((bytes, mime)) => {
+                // Icons do not change often: a day of browser caching is enough and costs nothing.
+                respond_bytes(&mut s, "200 OK", &mime, &bytes, "max-age=86400");
+            }
+            None => respond(&mut s, "404 Not Found", "application/json; charset=utf-8", &json!({"ok": false, "error": "no icon stored"}).to_string()),
+        };
+    }
     if method == "GET" && target.split('?').next() == Some("/api/export") {
         let name = format!("universal-wrapped-{}.json", chrono::Local::now().format("%Y-%m-%d"));
         return match crate::export::all_json(conn) {
@@ -409,6 +479,17 @@ pub fn serve_path(db_path: &str, port: u16) -> Result<(), String> {
 pub fn serve_listener(listener: TcpListener, db_path: &str) -> Result<(), String> {
     // GitHub keeps itself up to date while the app is open: there is no push channel to receive.
     crate::autosync::spawn_once(db_path);
+    // Icons for tracked sites that have none yet: at start, then every six hours. This is what makes
+    // an offline fetch fix itself later.
+    {
+        let p = db_path.to_string();
+        std::thread::spawn(move || loop {
+            if let Ok(c) = crate::db::open(&p) {
+                crate::sites::backfill_icons(&c);
+            }
+            std::thread::sleep(std::time::Duration::from_secs(6 * 3600));
+        });
+    }
     for mut stream in listener.incoming().flatten() {
         let p = db_path.to_string();
         std::thread::spawn(move || match crate::db::open(&p) {

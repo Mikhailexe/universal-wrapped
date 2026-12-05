@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { SiteIcon } from "./SiteIcon";
 
 type Msg = { ok: boolean; text: string } | null;
 type Info = Record<string, number | string> | null;
@@ -47,12 +48,24 @@ function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: 
   );
 }
 
-type Site = { host: string; name: string; color: string; today_minutes: number; week_minutes: number; last_seen_s_ago: number | null };
+type Site = { host: string; name: string; color: string; today_minutes: number; week_minutes: number; last_seen_s_ago: number | null; has_icon?: boolean; icon_at?: string | null };
 type SiteData = { sites: Site[]; seen: { host: string; week_minutes: number }[]; extension_reports: number };
 
 function SitesCard() {
   const [d, setD] = useState<SiteData | null>(null);
-  const load = () => fetch("/api/sites").then((r) => r.json()).then(setD).catch(() => setD(null));
+  const retriedIcon = useRef(false);
+  const load = () =>
+    fetch("/api/sites")
+      .then((r) => r.json())
+      .then((j: SiteData) => {
+        setD(j);
+        // A newly added site fetches its icon in the background; look once more shortly after.
+        if (!retriedIcon.current && (j.sites ?? []).some((s) => !s.has_icon)) {
+          retriedIcon.current = true;
+          setTimeout(load, 4000);
+        }
+      })
+      .catch(() => setD(null));
   useEffect(() => {
     load();
     const t = setInterval(load, 20000);
@@ -88,7 +101,7 @@ function SitesCard() {
       )}
       {sites.map((s) => (
         <div className="site-row" key={s.host}>
-          <span className="site-icon" style={{ background: s.color }}>{(s.name.trim().charAt(0) || "?").toUpperCase()}</span>
+          <SiteIcon host={s.host} name={s.name} color={s.color} hasIcon={s.has_icon} />
           <div className="site-main">
             <input
               className="site-name"

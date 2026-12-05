@@ -118,6 +118,7 @@
 .site-row { display:flex; align-items:center; gap:10px; padding:8px 0; border-bottom:1px solid rgba(255,255,255,.06); }
 .site-icon { width:30px; height:30px; border-radius:9px; display:grid; place-items:center; font-weight:700; color:#0e1524; flex:0 0 auto; }
 .site-icon-ghost { background:#22314c; color:#9fb0c8; font-weight:600; }
+.site-icon-img { display:block; flex:0 0 auto; object-fit:contain; background:#f2f5f9; padding:3px; box-sizing:border-box; }
 .site-main { flex:1 1 auto; display:flex; flex-direction:column; min-width:0; }
 .site-name, .site-name-txt { background:transparent; border:0; color:#e7edf7; font:inherit; font-weight:600; padding:0; }
 .site-name:focus { outline:1px solid #2a3a55; border-radius:4px; }

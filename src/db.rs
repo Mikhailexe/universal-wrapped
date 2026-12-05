@@ -149,6 +149,13 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             key TEXT PRIMARY KEY,
             value BLOB NOT NULL
         );
+        -- One icon per tracked site, fetched from the site itself and served from here.
+        CREATE TABLE IF NOT EXISTS web_icons (
+            host TEXT PRIMARY KEY,
+            bytes BLOB NOT NULL,
+            mime TEXT NOT NULL,
+            fetched_at TEXT NOT NULL
+        );
         CREATE TABLE IF NOT EXISTS web_sites (
             host TEXT PRIMARY KEY,
             name TEXT NOT NULL,

@@ -211,6 +211,12 @@ The app now opens on Stats (Wrapped is one click away; `#view=wrapped` in the ad
 
 In the desktop app, Stats > "Add data" opens the Data page: pick your Spotify export ZIP, a YouTube Takeout file (ZIP/JSON/HTML), sync GitHub by username (an optional token is used for that sync only and is never saved), or merge an older `wrapped.db`. Files are chosen with a file picker; drag-and-drop is not supported. The desktop app uses `wrapped.db` next to the exe if one exists, otherwise `%APPDATA%\UniversalWrapped\wrapped.db`, so `WRAPPED_DB` is not needed.
 
+## Websites the extension reports
+
+The extension in `extension/` sends the address and title of the browser tab you have in front to the local server, so a site can be counted like an app. Page contents are never read. Data page > Websites lists what it has seen and lets you name, colour, track or remove a site.
+
+Each tracked site shows its own icon. The app asks that site for `/favicon.ico` (https first, then http) and, if that fails, reads the `<link rel="icon">` address from the site's own page. It never uses a third-party icon service, so the list of sites you follow is not sent anywhere. Fetching an icon means the app contacts that domain once; the bytes are then stored in the app database (`web_icons` table) and served from the local server, so opening the dashboard does not contact the site again. When a site has no icon or could not be reached, its coloured letter tile stays, and a backfill pass retries at start and every 6 hours (20 sites per pass). `POST /api/sites/icon` with `{"host":"example.com"}` fetches one immediately.
+
 ## Known limits and data rules
 
 - Imports run in one transaction each and the database uses WAL, so a failed import leaves nothing half-written and the tracker keeps writing during an import.

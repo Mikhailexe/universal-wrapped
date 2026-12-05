@@ -82,6 +82,190 @@ pub fn remove(conn: &Connection, host: &str) -> Result<(), String> {
     Ok(())
 }
 
+// --- favicons -------------------------------------------------------------------------------
+//
+// Fetched from the site itself, never from a third-party icon service, so the list of sites he
+// tracks is not handed to anyone. One fetch per site, stored in the database, served to the page
+// from there: opening the page never contacts the site again. If the fetch fails (offline, no icon,
+// an HTML error page instead of an image) the letter tile stays.
+
+const MAX_ICON_BYTES: usize = 200_000;
+
+fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.starts_with(&[0x00, 0x00, 0x01, 0x00]) {
+        return Some("image/x-icon");
+    }
+    if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+        return Some("image/png");
+    }
+    if bytes.starts_with(b"GIF8") {
+        return Some("image/gif");
+    }
+    if bytes.starts_with(&[0xFF, 0xD8]) {
+        return Some("image/jpeg");
+    }
+    let head = &bytes[..bytes.len().min(400)];
+    let text = String::from_utf8_lossy(head);
+    let t = text.trim_start_matches(['\u{feff}', ' ', '\n', '\r', '\t']);
+    if t.starts_with("<svg") || (t.starts_with("<?xml") && t.contains("<svg")) {
+        return Some("image/svg+xml");
+    }
+    if bytes.starts_with(b"RIFF") && bytes.len() > 12 && &bytes[8..12] == b"WEBP" {
+        return Some("image/webp");
+    }
+    None
+}
+
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let lower = tag.to_lowercase();
+    let at = lower.find(&format!("{}=", name))?;
+    let rest = &tag[at + name.len() + 1..];
+    let rest = rest.trim_start();
+    let quote = rest.chars().next()?;
+    if quote == '"' || quote == '\'' {
+        let body = &rest[1..];
+        let end = body.find(quote)?;
+        Some(body[..end].to_string())
+    } else {
+        let end = rest.find([' ', '>', '/']).unwrap_or(rest.len());
+        Some(rest[..end].to_string())
+    }
+}
+
+/// The first icon link in a page's HTML, if it declares one.
+fn icon_href(html: &str) -> Option<String> {
+    let lower = html.to_lowercase();
+    for (idx, _) in lower.match_indices("<link") {
+        let rest = &html[idx..];
+        let end = match rest.find('>') {
+            Some(e) => e,
+            None => continue,
+        };
+        let tag = &rest[..end];
+        let t = tag.to_lowercase();
+        let is_icon = t.contains("rel=\"icon\"")
+            || t.contains("rel='icon'")
+            || t.contains("rel=icon")
+            || t.contains("shortcut icon")
+            || t.contains("apple-touch-icon");
+        if !is_icon {
+            continue;
+        }
+        if let Some(href) = attr(tag, "href") {
+            if !href.trim().is_empty() && !href.starts_with("data:") {
+                return Some(href.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+fn resolve(host: &str, href: &str) -> String {
+    if href.starts_with("http://") || href.starts_with("https://") {
+        href.to_string()
+    } else if let Some(rest) = href.strip_prefix("//") {
+        format!("https://{}", rest)
+    } else if href.starts_with('/') {
+        format!("https://{}{}", host, href)
+    } else {
+        format!("https://{}/{}", host, href)
+    }
+}
+
+fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
+    let agent = ureq::builder().timeout(std::time::Duration::from_secs(6)).build();
+    let resp = agent
+        .get(url)
+        .set("User-Agent", "universal-wrapped/0.1 (favicon)")
+        .call()
+        .map_err(|e| e.to_string())?;
+    let mut buf = Vec::new();
+    use std::io::Read;
+    resp.into_reader()
+        .take(MAX_ICON_BYTES as u64)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    Ok(buf)
+}
+
+/// One fetch: the site's own /favicon.ico, then the icon its home page declares.
+pub fn fetch_icon(host: &str) -> Result<(Vec<u8>, String), String> {
+    let mut last = "no icon found".to_string();
+    for url in [format!("https://{}/favicon.ico", host), format!("http://{}/favicon.ico", host)] {
+        match get_bytes(&url) {
+            Ok(bytes) if !bytes.is_empty() => {
+                if let Some(mime) = sniff(&bytes) {
+                    return Ok((bytes, mime.to_string()));
+                }
+                last = format!("{} is not an image", url);
+            }
+            Ok(_) => last = format!("{} was empty", url),
+            Err(e) => last = format!("{}: {}", url, e),
+        }
+    }
+    for url in [format!("https://{}/", host), format!("http://{}/", host)] {
+        if let Ok(page) = get_bytes(&url) {
+            let html = String::from_utf8_lossy(&page).to_string();
+            if let Some(href) = icon_href(&html) {
+                let icon_url = resolve(host, &href);
+                if let Ok(bytes) = get_bytes(&icon_url) {
+                    if let Some(mime) = sniff(&bytes) {
+                        return Ok((bytes, mime.to_string()));
+                    }
+                }
+                last = format!("{} did not return an image", icon_url);
+            }
+        }
+    }
+    Err(last)
+}
+
+/// Fetches the icon for a tracked site and stores it. Returns the mime type on success.
+pub fn fetch_and_store(conn: &Connection, host: &str) -> Result<String, String> {
+    let (bytes, mime) = fetch_icon(host)?;
+    store_icon(conn, host, &bytes, &mime)?;
+    Ok(mime)
+}
+
+pub fn store_icon(conn: &Connection, host: &str, bytes: &[u8], mime: &str) -> Result<(), String> {
+    conn.execute(
+        "INSERT INTO web_icons (host, bytes, mime, fetched_at) VALUES (?1, ?2, ?3, ?4)
+         ON CONFLICT(host) DO UPDATE SET bytes = excluded.bytes, mime = excluded.mime, fetched_at = excluded.fetched_at",
+        params![host, bytes, mime, chrono::Utc::now().to_rfc3339()],
+    )
+    .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+pub fn icon(conn: &Connection, host: &str) -> Option<(Vec<u8>, String)> {
+    conn.query_row(
+        "SELECT bytes, mime FROM web_icons WHERE host = ?1",
+        params![host.trim().to_ascii_lowercase()],
+        |r| Ok((r.get::<_, Vec<u8>>(0)?, r.get::<_, String>(1)?)),
+    )
+    .ok()
+}
+
+/// Tries the tracked sites that still have no icon. Runs at start and every few hours, so a fetch
+/// that failed while the machine was offline fixes itself without the user doing anything.
+pub fn backfill_icons(conn: &Connection) -> usize {
+    let mut hosts: Vec<String> = Vec::new();
+    if let Ok(mut st) = conn.prepare(
+        "SELECT host FROM web_sites WHERE host NOT IN (SELECT host FROM web_icons) ORDER BY created_at DESC LIMIT 20",
+    ) {
+        if let Ok(rows) = st.query_map([], |r| r.get::<_, String>(0)) {
+            hosts = rows.flatten().collect();
+        }
+    }
+    let mut done = 0;
+    for h in hosts {
+        if fetch_and_store(conn, &h).is_ok() {
+            done += 1;
+        }
+    }
+    done
+}
+
 fn midnight(now: i64) -> i64 {
     use chrono::{Local, TimeZone};
     let dt = match Local.timestamp_opt(now, 0).single() {
@@ -126,6 +310,9 @@ pub fn json(conn: &Connection) -> Value {
                     .query_row("SELECT MAX(minute) FROM web_visits WHERE host = ?1", params![host], |r| r.get(0))
                     .ok()
                     .flatten();
+                let icon_at: Option<String> = conn
+                    .query_row("SELECT fetched_at FROM web_icons WHERE host = ?1", params![host], |r| r.get(0))
+                    .ok();
                 sites.push(json!({
                     "host": host,
                     "name": name,
@@ -133,6 +320,8 @@ pub fn json(conn: &Connection) -> Value {
                     "today_minutes": today.get(&host).copied().unwrap_or(0),
                     "week_minutes": week.get(&host).copied().unwrap_or(0),
                     "last_seen_s_ago": last.map(|m| now - m),
+                    "has_icon": icon_at.is_some(),
+                    "icon_at": icon_at,
                 }));
             }
         }
@@ -184,6 +373,26 @@ mod tests {
         record(&conn, "https://github.com/z", "GitHub", ts + 61);
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM web_visits", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 2);
+    }
+
+    #[test]
+    fn an_icon_link_is_found_and_resolved() {
+        let html = r#"<html><head><link rel="stylesheet" href="/a.css">
+            <link rel="shortcut icon" href="/static/fav.ico"><link rel="icon" href="https://cdn.example/i.png"></head></html>"#;
+        assert_eq!(icon_href(html).as_deref(), Some("/static/fav.ico"));
+        assert_eq!(resolve("example.com", "/static/fav.ico"), "https://example.com/static/fav.ico");
+        assert_eq!(resolve("example.com", "i.png"), "https://example.com/i.png");
+        assert_eq!(resolve("example.com", "//cdn.example/i.png"), "https://cdn.example/i.png");
+        assert!(icon_href("<html><head><title>x</title></head></html>").is_none());
+        assert!(icon_href(r#"<link rel="icon" href="data:image/png;base64,AAA">"#).is_none());
+    }
+
+    #[test]
+    fn only_real_images_are_accepted() {
+        assert_eq!(sniff(&[0x00, 0x00, 0x01, 0x00, 9]), Some("image/x-icon"));
+        assert_eq!(sniff(b"\x89PNG\r\n\x1a\n0000"), Some("image/png"));
+        assert_eq!(sniff(b"  <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), Some("image/svg+xml"));
+        assert_eq!(sniff(b"<!doctype html><html>not found</html>"), None);
     }
 
     #[test]

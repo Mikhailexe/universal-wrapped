@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Item, Recap, Scope } from "./types";
+import { SiteIcon } from "./SiteIcon";
 import Wrapped from "./Wrapped";
 import DataView from "./Data";
 import TrackerPill from "./Tracker";
@@ -48,7 +49,7 @@ export default function App() {
   const [scope, setScope] = useState<Scope>(() => (/scope=(week|lastweek|month|year)/.exec(location.hash)?.[1] as Scope) || "week");
   const [data, setData] = useState<Recap | null>(null);
   const [err, setErr] = useState("");
-  const [sites, setSites] = useState<{ host: string; name: string; color: string; today_minutes: number; week_minutes: number }[]>([]);
+  const [sites, setSites] = useState<{ host: string; name: string; color: string; today_minutes: number; week_minutes: number; has_icon?: boolean }[]>([]);
   const [view, setView] = useState<"wrapped" | "dashboard" | "stats" | "data">(() => (location.hash.includes("view=data") ? "data" : location.hash.includes("view=dashboard") ? "dashboard" : location.hash.includes("view=wrapped") || /slide=/.test(location.hash) ? "wrapped" : "stats"));
 
   useEffect(() => {
@@ -123,7 +124,7 @@ export default function App() {
             <Card title="Websites" big={`${sites.length} tracked`}>
               {sites.map((s) => (
                 <div className="site-line" key={s.host}>
-                  <span className="site-icon" style={{ background: s.color }}>{(s.name.trim().charAt(0) || "?").toUpperCase()}</span>
+                  <SiteIcon host={s.host} name={s.name} color={s.color} hasIcon={s.has_icon} size={22} />
                   <span className="site-name-txt">{s.name}</span>
                   <span className="site-min">{fmtDur(s.today_minutes * 60)} today</span>
                 </div>
