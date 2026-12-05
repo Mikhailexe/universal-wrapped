@@ -56,7 +56,11 @@ fn db_info(conn: &Connection) -> Value {
         .path()
         .map(|p| std::fs::canonicalize(p).map(|c| c.to_string_lossy().trim_start_matches(r"\\?\").to_string()).unwrap_or_else(|_| p.to_string()))
         .unwrap_or_default();
-    json!({"db": {
+    json!({
+        // The extension looks for this marker when it probes for the app's port.
+        "app": "universal-wrapped",
+        "api": 1,
+        "db": {
         "path": path,
         "samples": count("SELECT COUNT(*) FROM samples"),
         "github_commits": count("SELECT COUNT(*) FROM github_commits"),
@@ -109,10 +113,15 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
     match path {
         "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
         "/api/info" => ("200 OK", "application/json; charset=utf-8", db_info(conn).to_string()),
+        "/api/sites" => ("200 OK", "application/json; charset=utf-8", crate::sites::json(conn).to_string()),
         "/api/status" => {
             let mut v = crate::tracker::status_json();
             if let Some(o) = v.as_object_mut() {
-                o.insert("github".to_string(), crate::autosync::status_json());
+                let mut gh = crate::autosync::status_json();
+                if let Some(g) = gh.as_object_mut() {
+                    g.insert("token_stored".to_string(), json!(crate::secrets::has_stored(conn)));
+                }
+                o.insert("github".to_string(), gh);
             }
             ("200 OK", "application/json; charset=utf-8", v.to_string())
         }
@@ -260,6 +269,74 @@ fn handle(conn: &Connection, mut s: TcpStream) {
                 body.extend_from_slice(&buf[..n.min(len as usize - body.len())]);
             }
             let out = crate::ingest::github_sync_body(conn, &String::from_utf8_lossy(&body));
+            return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
+        }
+        if path0 == "/api/github-token" || path0 == "/api/github-token/forget" {
+            if len > 65536 {
+                return respond(&mut s, "413 Payload Too Large", "application/json; charset=utf-8", &json!({"ok": false, "error": "body too large"}).to_string());
+            }
+            let mut body: Vec<u8> = head[end + 4..].iter().take(len as usize).cloned().collect();
+            while (body.len() as u64) < len {
+                let n = match s.read(&mut buf) { Ok(n) if n > 0 => n, _ => break };
+                body.extend_from_slice(&buf[..n.min(len as usize - body.len())]);
+            }
+            let out = if path0 == "/api/github-token/forget" {
+                match crate::secrets::forget(conn) {
+                    Ok(()) => {
+                        crate::autosync::nudge();
+                        json!({"ok": true, "message": "Token forgotten. The refresh goes back to public data every 15 minutes."})
+                    }
+                    Err(e) => json!({"ok": false, "error": e}),
+                }
+            } else {
+                let v: Value = serde_json::from_str(&String::from_utf8_lossy(&body)).unwrap_or_else(|_| json!({}));
+                match crate::secrets::save(conn, v["token"].as_str().unwrap_or("")) {
+                    Ok(()) => {
+                        crate::autosync::nudge();
+                        json!({"ok": true, "message": "Token saved, encrypted for this Windows account. Refreshing now."})
+                    }
+                    Err(e) => json!({"ok": false, "error": e}),
+                }
+            };
+            // Never echo the body: it held the token.
+            return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
+        }
+        if path0 == "/api/sites" || path0 == "/api/sites/remove" || path0 == "/api/ext/visit" {
+            if len > 65536 {
+                return respond(&mut s, "413 Payload Too Large", "application/json; charset=utf-8", &json!({"ok": false, "error": "body too large"}).to_string());
+            }
+            let mut body: Vec<u8> = head[end + 4..].iter().take(len as usize).cloned().collect();
+            while (body.len() as u64) < len {
+                let n = match s.read(&mut buf) { Ok(n) if n > 0 => n, _ => break };
+                body.extend_from_slice(&buf[..n.min(len as usize - body.len())]);
+            }
+            let v: Value = serde_json::from_str(&String::from_utf8_lossy(&body)).unwrap_or_else(|_| json!({}));
+            let out = match path0 {
+                "/api/ext/visit" => {
+                    let url = v["url"].as_str().unwrap_or("");
+                    let title = v["title"].as_str().unwrap_or("");
+                    let now = chrono::Utc::now().timestamp();
+                    // A clock that is off must not write visits into next week.
+                    let ts = v["ts"].as_i64().filter(|t| (*t - now).abs() < 600).unwrap_or(now);
+                    match crate::sites::record(conn, url, title, ts) {
+                        Some(host) => json!({"ok": true, "host": host}),
+                        None => json!({"ok": false, "error": "not a website page"}),
+                    }
+                }
+                "/api/sites" => match crate::sites::add(
+                    conn,
+                    v["host"].as_str().unwrap_or(""),
+                    v["name"].as_str().unwrap_or(""),
+                    v["color"].as_str().unwrap_or(""),
+                ) {
+                    Ok(()) => json!({"ok": true, "message": "Site added."}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                },
+                _ => match crate::sites::remove(conn, v["host"].as_str().unwrap_or("")) {
+                    Ok(()) => json!({"ok": true, "message": "Site removed."}),
+                    Err(e) => json!({"ok": false, "error": e}),
+                },
+            };
             return respond(&mut s, "200 OK", "application/json; charset=utf-8", &out.to_string());
         }
         let tmp = std::env::temp_dir().join(format!(

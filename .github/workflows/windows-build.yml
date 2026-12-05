@@ -45,6 +45,8 @@ jobs:
           Copy-Item src-tauri\target\release\wrapped-desktop.exe out\UniversalWrapped.exe
           Copy-Item target\release\wrapped.exe out\wrapped.exe
           Get-ChildItem src-tauri\target\release\bundle -Recurse -Include *.msi,*.exe | ForEach-Object { Copy-Item $_.FullName out\ }
+          # The browser extension ships as a zip of plain files: unzip, Load unpacked, no build step.
+          Compress-Archive -Path extension\* -DestinationPath out\universal-wrapped-extension.zip -Force
           Get-ChildItem out
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

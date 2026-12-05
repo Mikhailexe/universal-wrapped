@@ -39,6 +39,18 @@ fn get_err() -> String {
     ERR.lock().map(|g| g.clone()).unwrap_or_default()
 }
 
+/// The token to use: the one saved in the app (encrypted for this Windows account) first, then
+/// `GITHUB_TOKEN` from the environment, which is what the command line uses.
+fn token(conn: &rusqlite::Connection) -> Option<String> {
+    crate::secrets::load(conn).or_else(crate::github::env_token)
+}
+
+/// Called when the token is saved or forgotten: the next cycle runs immediately instead of waiting.
+pub fn nudge() {
+    LAST_OK.store(0, Ordering::Relaxed);
+    LAST_FULL.store(0, Ordering::Relaxed);
+}
+
 /// How often the cheap refresh runs. The token decides, because the token is the budget.
 pub fn refresh_interval(has_token: bool) -> i64 {
     if has_token {
@@ -104,7 +116,7 @@ pub fn step(db_path: &str) -> i64 {
         MODE.store(0, Ordering::Relaxed);
         return 300;
     };
-    let token = crate::github::env_token();
+    let token = token(&conn);
     let has_token = token.is_some();
     MODE.store(if has_token { 2 } else { 1 }, Ordering::Relaxed);
     let interval = refresh_interval(has_token);

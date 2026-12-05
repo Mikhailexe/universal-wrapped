@@ -48,7 +48,12 @@ export default function App() {
   const [scope, setScope] = useState<Scope>(() => (/scope=(week|lastweek|month|year)/.exec(location.hash)?.[1] as Scope) || "week");
   const [data, setData] = useState<Recap | null>(null);
   const [err, setErr] = useState("");
+  const [sites, setSites] = useState<{ host: string; name: string; color: string; today_minutes: number; week_minutes: number }[]>([]);
   const [view, setView] = useState<"wrapped" | "dashboard" | "stats" | "data">(() => (location.hash.includes("view=data") ? "data" : location.hash.includes("view=dashboard") ? "dashboard" : location.hash.includes("view=wrapped") || /slide=/.test(location.hash) ? "wrapped" : "stats"));
+
+  useEffect(() => {
+    fetch("/api/sites").then((r) => r.json()).then((d) => setSites(d.sites ?? [])).catch(() => setSites([]));
+  }, [scope]);
 
   useEffect(() => {
     setErr("");
@@ -114,6 +119,17 @@ export default function App() {
           <Card title="YouTube" big={plural(data.youtube.videos, "video")}>
             <Rows items={data.youtube.top_channels} fmt={(v) => plural(v, "video")} />
           </Card>
+          {sites.length > 0 && (
+            <Card title="Websites" big={`${sites.length} tracked`}>
+              {sites.map((s) => (
+                <div className="site-line" key={s.host}>
+                  <span className="site-icon" style={{ background: s.color }}>{(s.name.trim().charAt(0) || "?").toUpperCase()}</span>
+                  <span className="site-name-txt">{s.name}</span>
+                  <span className="site-min">{fmtDur(s.today_minutes * 60)} today</span>
+                </div>
+              ))}
+            </Card>
+          )}
         </main>
       )}
       {data && (

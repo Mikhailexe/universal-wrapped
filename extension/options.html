@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Universal Wrapped site tracker</title>
+    <style>
+      :root { color-scheme: dark; }
+      body { margin: 0; padding: 16px; width: 340px; background: #0e1524; color: #e7edf7;
+             font: 13px/1.5 Inter, system-ui, sans-serif; }
+      h1 { font-size: 15px; margin: 0 0 10px; }
+      p { margin: 0 0 10px; color: #9fb0c8; }
+      .row { margin: 0 0 10px; }
+      .ok { color: #7ee2a0; } .bad { color: #ff8a8a; }
+      input { width: 100%; box-sizing: border-box; padding: 6px 8px; border-radius: 8px;
+              border: 1px solid #2a3a55; background: #131d2f; color: #e7edf7; }
+      button { padding: 6px 10px; border-radius: 8px; border: 1px solid #2a3a55; background: #1a2740;
+               color: #e7edf7; cursor: pointer; }
+      code { color: #cbd7ea; }
+    </style>
+  </head>
+  <body>
+    <h1>Universal Wrapped site tracker</h1>
+    <p id="state">Checking…</p>
+    <div class="row"><input id="port" placeholder="App port (leave empty to find it automatically)" /></div>
+    <div class="row"><button id="save">Save port</button> <button id="test">Check now</button></div>
+    <p>It sends the address and title of the tab you are looking at to <code>127.0.0.1</code>, and nothing else, nowhere else. The app counts one minute per report.</p>
+    <script src="options.js"></script>
+  </body>
+</html>

@@ -8,6 +8,8 @@ pub mod ingest;
 pub mod nowplaying;
 pub mod recap;
 pub mod report;
+pub mod secrets;
+pub mod sites;
 pub mod spotify;
 pub mod stats;
 pub mod tracker;

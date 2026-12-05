@@ -75,7 +75,7 @@ While the app is open (desktop app or `wrapped dashboard`), GitHub keeps itself 
 - Every 5 minutes with a token, every 15 minutes without one. Without a token only public data is refreshed, which is what GitHub's 60 requests/hour allows.
 - The frequent refresh is the cheap one: the newest events, the repo list, and the commits of the 8 most recently pushed repos. A full sync (every repo, languages, the whole period) runs every 6 hours and on the Sync button.
 - A rate limit is respected: when GitHub says to wait, the loop waits that long instead of hammering it, and the app shows the message.
-- The token is read from the `GITHUB_TOKEN` environment variable. Nothing is stored yet: storing it (encrypted for this Windows account) is waiting on the user's decision, so out of the box the refresh runs in public mode.
+- The token comes from the app (Data page: paste it, Save token) or, on the command line, from `GITHUB_TOKEN`. Saved tokens are encrypted with Windows DPAPI for the current Windows account and stored in the app database; the app never shows the token again and only ever sends it to GitHub. "Forget token" deletes it and the refresh drops back to public data every 15 minutes.
 - Data page > GitHub shows which mode is running and when it last synced. `wrapped github sync --user <name>` still works for a one-off.
 - If the app is closed, nothing is polled. On the next start it syncs once, then follows the cadence.
 

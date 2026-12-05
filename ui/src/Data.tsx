@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 
 type Msg = { ok: boolean; text: string } | null;
 type Info = Record<string, number | string> | null;
-type GhLive = { mode: string; refresh_minutes: number; last_ok_s_ago: number | null; error: string; busy: boolean };
+type GhLive = { mode: string; refresh_minutes: number; last_ok_s_ago: number | null; error: string; busy: boolean; token_stored?: boolean };
 
 function ago(s: number): string {
   if (s < 60) return `${s} s ago`;
@@ -47,6 +47,82 @@ function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: 
   );
 }
 
+type Site = { host: string; name: string; color: string; today_minutes: number; week_minutes: number; last_seen_s_ago: number | null };
+type SiteData = { sites: Site[]; seen: { host: string; week_minutes: number }[]; extension_reports: number };
+
+function SitesCard() {
+  const [d, setD] = useState<SiteData | null>(null);
+  const load = () => fetch("/api/sites").then((r) => r.json()).then(setD).catch(() => setD(null));
+  useEffect(() => {
+    load();
+    const t = setInterval(load, 20000);
+    return () => clearInterval(t);
+  }, []);
+  const save = async (s: Site, patch: { name?: string; color?: string }) => {
+    await post("/api/sites", JSON.stringify({ host: s.host, name: patch.name ?? s.name, color: patch.color ?? s.color }), "application/json");
+    load();
+  };
+  const track = async (host: string) => {
+    const first = host.split(".")[0];
+    await post("/api/sites", JSON.stringify({ host, name: first.charAt(0).toUpperCase() + first.slice(1), color: "#8957e5" }), "application/json");
+    load();
+  };
+  const drop = async (host: string) => {
+    await post("/api/sites/remove", JSON.stringify({ host }), "application/json");
+    load();
+  };
+  const sites = d?.sites ?? [];
+  const seen = d?.seen ?? [];
+  return (
+    <section className="glass d-card d-wide">
+      <h2>Websites</h2>
+      <p>
+        The browser extension reports the site you have in front, so it can be counted like an app. It sends the address and the
+        title to this app only; page contents are never read.
+      </p>
+      {d && d.extension_reports === 0 && (
+        <p className="d-note">
+          Nothing reported yet. Install the extension from the <code>extension</code> folder in the project: open your browser's
+          extensions page, turn on Developer mode, Load unpacked, pick that folder. Its README covers Chromium browsers.
+        </p>
+      )}
+      {sites.map((s) => (
+        <div className="site-row" key={s.host}>
+          <span className="site-icon" style={{ background: s.color }}>{(s.name.trim().charAt(0) || "?").toUpperCase()}</span>
+          <div className="site-main">
+            <input
+              className="site-name"
+              defaultValue={s.name}
+              onBlur={(e) => {
+                const v = e.target.value.trim();
+                if (v && v !== s.name) save(s, { name: v });
+              }}
+            />
+            <span className="site-host">{s.host} · {s.today_minutes} min today · {s.week_minutes} min in 7 days</span>
+          </div>
+          <input className="site-color" type="color" defaultValue={s.color} onChange={(e) => save(s, { color: e.target.value })} />
+          <button className="site-x" onClick={() => drop(s.host)} title="Stop tracking this site">Remove</button>
+        </div>
+      ))}
+      {seen.length > 0 && (
+        <>
+          <p className="d-note">Seen but not tracked. Add one to give it a name and a colour of its own.</p>
+          {seen.map((h) => (
+            <div className="site-row" key={h.host}>
+              <span className="site-icon site-icon-ghost">+</span>
+              <div className="site-main">
+                <span className="site-name-txt">{h.host}</span>
+                <span className="site-host">{h.week_minutes} min in 7 days</span>
+              </div>
+              <button className="d-btn d-btn-sm" onClick={() => track(h.host)}>Track</button>
+            </div>
+          ))}
+        </>
+      )}
+    </section>
+  );
+}
+
 export default function DataView({ onBack }: { onBack: () => void }) {
   const [info, setInfo] = useState<Info>(null);
   const [gh, setGh] = useState<GhLive | null>(null);
@@ -85,6 +161,21 @@ export default function DataView({ onBack }: { onBack: () => void }) {
     setToken("");
     if (r.ok) refresh();
   };
+  const saveToken = async () => {
+    setBusy(true);
+    setMsg(null);
+    const r = await post("/api/github-token", JSON.stringify({ token }), "application/json");
+    setMsg(r);
+    setBusy(false);
+    setToken("");
+  };
+  const forgetToken = async () => {
+    setBusy(true);
+    setMsg(null);
+    const r = await post("/api/github-token/forget", "{}", "application/json");
+    setMsg(r);
+    setBusy(false);
+  };
   return (
     <div className="d-wrap">
       <header className="glass s-head">
@@ -98,10 +189,22 @@ export default function DataView({ onBack }: { onBack: () => void }) {
           hint="Google Takeout > YouTube > watch-history (.json or .html), or the whole Takeout ZIP." />
         <section className="glass d-card">
           <h2>GitHub</h2>
-          <p>Username is enough for public activity. A token adds private repos; it is used for this sync only and is not saved.</p>
+          <p>
+            Username is enough for public activity. A token adds private repos and moves the refresh from every 15 minutes to
+            every 5. It is encrypted for your Windows account and kept on this PC; the app sends it to GitHub and nowhere else.
+          </p>
           <input className="d-in" placeholder="GitHub username" value={user} onChange={(e) => setUser(e.target.value)} />
-          <input className="d-in" type="password" placeholder="Token (optional, not saved)" value={token} onChange={(e) => setToken(e.target.value)} />
+          <input className="d-in" type="password" placeholder="Token (github_pat_...)" value={token} onChange={(e) => setToken(e.target.value)} />
           <button className="d-btn" disabled={busy || !user.trim()} onClick={sync}>{busy ? "Syncing…" : "Sync GitHub"}</button>
+          <button className="d-btn d-btn-sm" disabled={busy || !token.trim()} onClick={saveToken}>Save token</button>
+          {gh?.token_stored && (
+            <button className="d-btn d-btn-sm" disabled={busy} onClick={forgetToken}>Forget token</button>
+          )}
+          <p className="d-note">
+            {gh?.token_stored
+              ? "A token is saved on this PC, encrypted for your Windows account. It is never shown again, here or anywhere."
+              : "No token saved: public data only, refreshed every 15 minutes."}
+          </p>
           {msg && <div className={msg.ok ? "d-ok" : "d-err"}>{msg.text}</div>}
           {gh && gh.mode !== "not set up" && (
             <div className="d-note">
@@ -112,6 +215,7 @@ export default function DataView({ onBack }: { onBack: () => void }) {
             </div>
           )}
         </section>
+        <SitesCard />
         <FileCard title="Add an old wrapped.db" kind="db" accept=".db,.sqlite" onDone={refresh}
           hint="Merge data from a wrapped.db you made earlier. Existing data is kept, duplicates are skipped." />
       </div>

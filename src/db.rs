@@ -133,7 +133,28 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             week TEXT NOT NULL,
             PRIMARY KEY (ended_at, artist, track)
         );
-        CREATE INDEX IF NOT EXISTS idx_spotify_plays_week ON spotify_plays(week);",
+        CREATE INDEX IF NOT EXISTS idx_spotify_plays_week ON spotify_plays(week);
+        -- Websites the browser extension reports: one row per minute per site that was in front.
+        CREATE TABLE IF NOT EXISTS web_visits (
+            minute INTEGER NOT NULL,
+            host TEXT NOT NULL,
+            url TEXT,
+            title TEXT,
+            PRIMARY KEY (minute, host)
+        );
+        CREATE INDEX IF NOT EXISTS idx_web_visits_minute ON web_visits(minute);
+        -- The sites he chose to keep, with the name and colour he gave them.
+        -- Small key/value store for the app itself. The GitHub token lives here, encrypted.
+        CREATE TABLE IF NOT EXISTS app_settings (
+            key TEXT PRIMARY KEY,
+            value BLOB NOT NULL
+        );
+        CREATE TABLE IF NOT EXISTS web_sites (
+            host TEXT PRIMARY KEY,
+            name TEXT NOT NULL,
+            color TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );",
     )?;
     // 'live' = recorded by the local tracker, 'export' = from a Spotify export (older rows too).
     let has_source: bool = conn

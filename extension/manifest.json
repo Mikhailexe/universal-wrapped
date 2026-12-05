@@ -1,0 +1,11 @@
+{
+  "manifest_version": 3,
+  "name": "Universal Wrapped site tracker",
+  "version": "1.0.0",
+  "description": "Tells your local Universal Wrapped app which website you have in front. Everything stays on this computer.",
+  "permissions": ["tabs", "storage", "alarms"],
+  "host_permissions": ["http://127.0.0.1/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Universal Wrapped", "default_popup": "options.html" },
+  "options_page": "options.html"
+}
