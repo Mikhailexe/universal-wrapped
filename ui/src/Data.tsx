@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Paper, Wordmark, fmtN, durText } from "./Print";
-import { t, type Key } from "./i18n";
+import { t, tf, type Key } from "./i18n";
 
 type Msg = { ok: boolean; text: string } | null;
 type Info = Record<string, number | string> | null;
@@ -50,7 +50,7 @@ function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: 
       <p>{hint}</p>
       <input ref={ref} type="file" accept={accept} hidden onChange={(e) => pick(e.target.files?.[0])} />
       <button className="p-btn" disabled={busy} onClick={() => ref.current?.click()}>
-        {busy ? "Importing, big files take a minute" : "Choose file"}
+        {busy ? t("data.importingLong") : t("data.chooseFile")}
       </button>
       <Note m={msg} />
     </section>
@@ -91,38 +91,38 @@ function ActivityWatch({ onDone }: { onDone: () => void }) {
     <div className="p-plate" style={{ marginTop: 14 }}>
       <h3>ActivityWatch</h3>
       <p>
-        Its own history of the window in front, including the time before this app was installed. Where both recorded a minute, the tracker here wins.
+        {t("data.awLede")}
       </p>
       <div className="p-kvrow">
         <div className="p-kv">
-          <span className="k">Local app</span>
+          <span className="k">{t("data.awLocal")}</span>
           <i className="lead" />
           <span className="v" style={{ fontSize: 12 }}>
-            {st ? (st.connected ? `answering${st.version ? `, version ${st.version}` : ""}` : "not found") : "-"}
+            {st ? (st.connected ? (st.version ? tf("data.awAnsweringV", { v: st.version }) : t("data.awAnswering")) : t("data.awNotFound")) : "-"}
           </span>
         </div>
       </div>
       {st && !st.connected && (
         <div className="note">
-          {st.error ? `${st.error}. ` : "Nothing answered on port 5600. "}
-          ActivityWatch is a separate free app from activitywatch.net; it has to be installed and running on this PC.
+          {st.error ? `${st.error}. ` : t("data.awNothingOnPort")}
+          {t("data.awExplain")}
         </div>
       )}
       {im && im.rows > 0 && (
         <div className="p-kvrow">
           <div className="p-kv">
-            <span className="k">Imported</span>
+            <span className="k">{t("data.imported")}</span>
             <i className="lead" />
             <span className="v p-num" style={{ fontSize: 14 }}>{fmtN(im.rows)}</span>
           </div>
           <div className="note">
-            window changes, {day(im.from)} to {day(im.to)}
+            {tf("data.windowChanges", { from: day(im.from), to: day(im.to) })}
           </div>
         </div>
       )}
       <div className="p-formrow">
         <button className="p-btn" disabled={busy || !st?.connected} onClick={run}>
-          {busy ? "Importing" : "Import the last 30 days"}
+          {busy ? t("data.importing") : t("data.importLast30")}
         </button>
       </div>
       <Note m={msg} />
@@ -151,15 +151,15 @@ function AppNames() {
   return (
     <section className="p-sec p-wide">
       <div className="p-sechead">
-        <span className="p-lb">04 / App names</span>
-        <span className="p-lb p-lb-2">{d ? `${d.distinct} apps in 30 days` : ""}</span>
+        <span className="p-lb">{t("data.appNamesHead")}</span>
+        <span className="p-lb p-lb-2">{d ? tf("data.appsIn30", { n: d.distinct }) : ""}</span>
       </div>
       <p className="p-lede" style={{ marginTop: 0 }}>
-        The process behind the window in front. Type over a name and it is used everywhere.
+        {t("data.appNamesLede")}
       </p>
       {d && apps.length === 0 && (
         <div className="p-gap">
-          <b>No apps recorded yet.</b> The tracker writes a sample every few seconds while this PC is in use.
+          <b>{t("data.noAppsYet")}</b> {t("data.noAppsBody")}
         </div>
       )}
       {apps.map((a, i) => (
@@ -177,12 +177,12 @@ function AppNames() {
             />
             <span className="s">
               {a.key} · {durText(a.secs * 1000)}
-              {a.renamed ? ` · your name, process calls it ${a.auto}` : ""}
+              {a.renamed ? tf("data.yourName", { auto: a.auto }) : ""}
             </span>
           </div>
           {a.renamed && (
-            <button className="p-btn p-btn-sm" onClick={() => rename(a.key, "")} title="Go back to the name worked out from the process">
-              Reset
+            <button className="p-btn p-btn-sm" onClick={() => rename(a.key, "")} title={t("data.resetTitle")}>
+              {t("data.reset")}
             </button>
           )}
         </div>
