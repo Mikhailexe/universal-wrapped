@@ -92,7 +92,7 @@ const EN = {
   "wrap.notAvailableTail": "YouTube watch time, app time before tracking, other devices.",
   "wrap.reading": "Reading the record\u2026",
   // The Dashboard: the same sheet, one page up. The rails and the table headers stay Latin.
-  "dash.subtitle": "{period} \u00b7 four sources, measured on this PC",
+  "dash.subtitle": "{period} \u00b7 five sources, measured on this PC",
   "dash.noEstimate": "Nothing here is estimated. Time the tracker was off is missing, not zero, and every row says which source it came from.",
   "dash.noAppsSeen": "no apps seen",
   "dash.atTheScreen": "at the screen",
@@ -138,13 +138,13 @@ const EN = {
   "dash.extReports": "extension reports",
   "dash.nothingReported": "nothing reported",
   "dash.stateOfRecord": "The state of the record",
-  "dash.stateLede": "Four sources, four different gaps. Where a source has nothing, the sheet says so rather than printing a zero.",
+  "dash.stateLede": "Five sources, five different gaps. Where a source has nothing, the sheet says so rather than printing a zero.",
   "dash.footWebsites": "The site in front, from the browser extension. Page contents are never read.",
   "dash.noSamplesYet": "no tracker samples yet",
   "dash.lastSample": "last sample {ago}",
   "dash.githubNotSynced": "GitHub not synced",
   "dash.nothingYet": "Nothing yet.",
-  // The Stats sheet: eight periods, four sources, the ranked tables, the gauges and the footer.
+  // The Stats sheet: eight periods, five sources, the ranked tables, the gauges and the footer.
   // The backend speaks English, so its own words (period names, tab names, caveats) are mapped in
   // AR_LABELS below rather than translated at the source.
   "stat.measure": "01 / The measure",
@@ -153,6 +153,7 @@ const EN = {
   "stat.gauges": "04 / The gauges",
   "stat.coverage": "05 / Tracker coverage",
   "stat.recent": "06 / {recent}",
+  "label.period": "Period",
   "stat.year": "07 / The year",
   "stat.rankBy": "Rank by",
   "stat.size": "size",
@@ -297,7 +298,7 @@ const AR: Record<keyof typeof EN, string> = {
   "wrap.notAvailable": "مش موجود في المصادر دي",
   "wrap.notAvailableTail": "مدة المشاهدة على يوتيوب، ووقت التطبيقات قبل التتبع، والأجهزة التانية.",
   "wrap.reading": "بيقرا السجل…",
-  "dash.subtitle": "{period} · أربع مصادر، كلها متقاسة على الجهاز ده",
+  "dash.subtitle": "{period} · خمس مصادر، كلها متقاسة على الجهاز ده",
   "dash.noEstimate": "مفيش حاجة هنا مقدّرة. الوقت اللي التراكر كان قافل فيه ناقص، مش صفر، وكل سطر بيقول جاي من أنهي مصدر.",
   "dash.noAppsSeen": "مفيش تطبيقات",
   "dash.atTheScreen": "على الشاشة",
@@ -343,7 +344,7 @@ const AR: Record<keyof typeof EN, string> = {
   "dash.extReports": "تقارير الإضافة",
   "dash.nothingReported": "مفيش حاجة وصلت",
   "dash.stateOfRecord": "حالة السجل",
-  "dash.stateLede": "أربع مصادر، وأربع فجوات مختلفة. لو مصدر مفيهوش حاجة، الورقة بتقول كده بدل ما تطبع صفر.",
+  "dash.stateLede": "خمس مصادر، وخمس فجوات مختلفة. لو مصدر مفيهوش حاجة، الورقة بتقول كده بدل ما تطبع صفر.",
   "dash.footWebsites": "الموقع اللي قدامك، من إضافة المتصفح. محتوى الصفحات مش بيتقرا أبدًا.",
   "dash.noSamplesYet": "مفيش عينات من التراكر لسه",
   "dash.lastSample": "آخر عينة {ago}",
@@ -356,6 +357,7 @@ const AR: Record<keyof typeof EN, string> = {
   "stat.gauges": "04 / المؤشرات",
   "stat.coverage": "05 / تغطية التراكر",
   "stat.recent": "06 / {recent}",
+  "label.period": "الفترة",
   "stat.year": "07 / السنة",
   "stat.rankBy": "الترتيب حسب",
   "stat.size": "الحجم",

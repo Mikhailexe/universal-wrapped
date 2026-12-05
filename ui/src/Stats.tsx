@@ -193,7 +193,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
           <p className="p-ital">{tagline}</p>
         </div>
         <div>
-          <span className="p-lb">Period</span>
+          <span className="p-lb">{t("label.period")}</span>
           <div className="p-periods">
             {PERIODS.map(([p, l]) => (
               <button key={p} className={p === period ? "on" : ""} onClick={() => setPeriod(p)} aria-pressed={p === period}>{label(l)}</button>

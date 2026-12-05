@@ -4,7 +4,7 @@ import { Count, MonthStepper, Paper, Wordmark, dur, fmtN, hm } from "./Print";
 import { counted, monthWord, t, tf, useLocale } from "./i18n";
 
 /** Wrapped is a printed report, not a deck: one sheet you read top to bottom,
- *  with a cover, numbered sections, a ledger of the four sources and a colophon.
+ *  with a cover, numbered sections, a ledger of the five sources and a colophon.
  *  The rule from the Stats page holds here too: a source with nothing in the
  *  period prints "no data" in words, never a zero. */
 

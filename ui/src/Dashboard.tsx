@@ -73,7 +73,7 @@ export default function Dashboard({
           <p className="p-ital">{tf("dash.subtitle", { period: label })}</p>
         </div>
         <div>
-          <span className="p-lb">Period</span>
+          <span className="p-lb">{t("label.period")}</span>
           <div className="p-periods">
             {TABS.map(([s, l]) => (
               <button key={s} className={s === scope ? "on" : ""} onClick={() => setScope(s)} aria-pressed={s === scope}>{l}</button>
