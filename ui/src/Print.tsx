@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import TrackerPill from "./Tracker";
 import "./fonts/fonts.css";
+import "./fonts/arabic.css";
 import "./print.css";
 import { getSetting, setSetting } from "./settings";
+import { setLocale, t, useLocale, type Key } from "./i18n";
 
 /** The print layer's shared furniture: one substrate, one top bar, one wordmark.
  *
@@ -76,19 +78,23 @@ export const NAV: [View, string][] = [
 
 export function PrintTop({ view, go }: { view: View; go: (v: View) => void }) {
   const [theme, flip] = useTheme();
+  const lang = useLocale();
   return (
     <div className="p-top">
       <span className="p-mark">Universal Wrapped</span>
       <nav className="p-nav">
-        {NAV.map(([v, l]) => (
+        {NAV.map(([v]) => (
           <button key={v} className={v === view ? "on" : ""} onClick={() => go(v)} aria-current={v === view ? "page" : undefined}>
-            {l}
+            {t(`nav.${v}` as Key)}
           </button>
         ))}
       </nav>
       <div className="p-topright">
+        <button className="p-toggle" onClick={() => setLocale(lang === "ar" ? "en" : "ar")} aria-label={t("lang.aria")}>
+          {t("lang.other")}
+        </button>
         <button className="p-toggle" onClick={flip} aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} mode`}>
-          {theme === "dark" ? "Light mode" : "Dark mode"}
+          {theme === "dark" ? t("mode.light") : t("mode.dark")}
         </button>
         <TrackerPill />
       </div>

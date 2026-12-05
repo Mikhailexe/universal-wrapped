@@ -6,6 +6,7 @@ import DataView from "./Data";
 import Dashboard from "./Dashboard";
 import StatsView from "./Stats";
 import { getSetting, setSetting } from "./settings";
+import { useLocale } from "./i18n";
 
 type Site = { host: string; name: string; color: string; today_minutes: number; week_minutes: number; has_icon?: boolean };
 
@@ -16,6 +17,7 @@ const thisMonth = () => {
 };
 
 export default function App() {
+  useLocale(); // the language is a whole-page state: changing it re-renders every page
   const [scope, setScope] = useState<Scope>(
     () => (hashGet(/scope=(week|lastweek|month|year)/) as Scope) || (getSetting("ui.scope", "week") as Scope)
   );

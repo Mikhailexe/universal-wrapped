@@ -534,3 +534,23 @@ html[data-theme] body { background: var(--paper); background-image: none; }
   .p-dots { grid-template-columns: repeat(52, 12px); gap: 2px; }
   .p-dots i { width: 12px; height: 12px; }
 }
+
+
+/* ---------- Arabic ----------
+   Direction and language go on <html>; these rules only undo what a Latin sheet does to Arabic:
+   the tracked-out capitals, the serif display face, and the boxes that must stay Latin. */
+html[dir="rtl"] body { font-family: "IBM Plex Sans Arabic", "Space Grotesk", system-ui, sans-serif; }
+html[dir="rtl"] .p-disp,
+html[dir="rtl"] .p-cover-title {
+  font-family: "Aref Ruqaa", "Fraunces", Georgia, serif; font-weight: 400;
+  letter-spacing: 0; line-height: 1.4;
+}
+html[dir="rtl"] .p-lb,
+html[dir="rtl"] .p-nav button,
+html[dir="rtl"] .p-toggle { letter-spacing: 0; }
+/* The wordmark is the mark, in both languages, and it stays Latin. */
+html[dir="rtl"] .p-mark,
+html[dir="rtl"] .p-wordmark { direction: ltr; unicode-bidi: isolate; }
+/* Addresses, ids and paths read left to right even on an Arabic page. */
+html[dir="rtl"] .p-mono,
+html[dir="rtl"] code { direction: ltr; unicode-bidi: embed; }

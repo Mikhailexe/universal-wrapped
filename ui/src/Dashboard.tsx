@@ -1,5 +1,6 @@
 import type { NowWatching, Recap, Scope } from "./types";
 import { Count, MonthStepper, Paper, Wordmark, ago, dur, fmtN, hm, plural } from "./Print";
+import { t, type Key } from "./i18n";
 
 type Site = { host: string; name: string; color: string; today_minutes: number; week_minutes: number; has_icon?: boolean };
 
@@ -57,7 +58,7 @@ export default function Dashboard({
       <div className="p-mast">
         <div>
           <span className="p-lb">Page 02 / The whole sheet</span>
-          <h1 className="p-disp">Dashboard</h1>
+          <h1 className="p-disp">{t("title.dashboard")}</h1>
           <p className="p-ital">{label} · four sources, measured on this PC</p>
         </div>
         <div>

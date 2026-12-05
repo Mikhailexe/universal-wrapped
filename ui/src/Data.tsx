@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Paper, Wordmark, fmtN, durText } from "./Print";
+import { t, type Key } from "./i18n";
 
 type Msg = { ok: boolean; text: string } | null;
 type Info = Record<string, number | string> | null;
@@ -380,7 +381,7 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
       <div className="p-mast">
         <div>
           <span className="p-lb">Page 04 / The press</span>
-          <h1 className="p-disp">Data</h1>
+          <h1 className="p-disp">{t("title.data")}</h1>
           <p className="p-ital">what comes in, and what never leaves</p>
         </div>
         <div>

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Period, RankRow, Source, Stats, Tab } from "./types";
 import { Paper, STATIC, Wordmark } from "./Print";
+import { t, type Key } from "./i18n";
 import { getSetting, setSetting } from "./settings";
 
 const PERIODS: [Period, string][] = [
@@ -142,7 +143,7 @@ export default function StatsView({ go }: { go: (v: "stats" | "dashboard" | "wra
       <div className="p-mast">
         <div>
           <span className="p-lb">Page 01 / {SRC_NAME[source]}</span>
-          <h1 className="p-disp">{TITLES[source]}</h1>
+          <h1 className="p-disp">{t(`title.${source}` as Key)}</h1>
           <p className="p-ital">{tagline}</p>
         </div>
         <div>
