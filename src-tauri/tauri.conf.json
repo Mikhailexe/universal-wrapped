@@ -25,7 +25,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/Mikhailexe/universal-wrapped/releases/download/v0.1.0-alpha/latest.json"
+        "https://github.com/Mikhailexe/universal-wrapped/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDQyRDg3OEMxNDREOTJEMDUKUldRRkxkbEV3WGpZUWhiUlF2M29GaWlYYWhLakg4Z1ZPNkpEZXdNOE9DdlVYQzVmRmlVKzJNN2UK"
     }

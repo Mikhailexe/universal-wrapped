@@ -72,6 +72,10 @@ jobs:
               Write-Error "No signed updater bundle, and this build is going to release $tag. Set TAURI_SIGNING_PRIVATE_KEY in the repo secrets."
             }
             Write-Warning "No updater bundle in this build: auto-update is off until TAURI_SIGNING_PRIVATE_KEY exists. No latest.json was written."
+          } elseif ($tag -eq "") {
+            # A manifest whose download URL points at no release is worse than no manifest: the app
+            # would find an update it cannot fetch.
+            Write-Warning "No release tag in this build, so no latest.json was written."
           } else {
             Copy-Item $zip.FullName out\
             $ver = (Get-Content src-tauri\tauri.conf.json -Raw | ConvertFrom-Json).version

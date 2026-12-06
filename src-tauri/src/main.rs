@@ -164,16 +164,28 @@ fn main() {
                 });
             }
 
-            // Update check: once per launch, quiet. A signed build replaces this install and the
-            // installer restarts the app. Anything that fails here (offline, no release yet) is
-            // ignored, and the next launch tries again.
-            let updater_handle = app.handle().clone();
-            tauri::async_runtime::spawn(async move {
-                let Ok(updater) = updater_handle.updater() else { return };
-                if let Ok(Some(update)) = updater.check().await {
-                    let _ = update.download_and_install(|_, _| {}, || {}).await;
-                }
-            });
+            // Update check: once per launch, quiet. Finding an update does not install it. The tray
+            // gets an item that names the version, and nothing replaces the program until that item
+            // is clicked: an install restarts the app, so it is never something that just happens.
+            // Anything that fails here (offline, no release yet) is ignored and the next launch
+            // tries again.
+            let update_i = MenuItem::with_id(app, "update", "No update found", false, None::<&str>)?;
+            {
+                let updater_handle = app.handle().clone();
+                let update_item = update_i.clone();
+                std::thread::spawn(move || {
+                    let Ok(updater) = updater_handle.updater() else { return };
+                    let Ok(Some(update)) = tauri::async_runtime::block_on(updater.check()) else { return };
+                    wrapped::update::set_available(Some(update.version.clone()));
+                    let _ = update_item.set_text(format!("Install update {}", update.version));
+                    let _ = update_item.set_enabled(true);
+                    // The click is the approval; without it this waits for the next launch.
+                    while !wrapped::update::install_requested() {
+                        std::thread::sleep(Duration::from_secs(2));
+                    }
+                    let _ = tauri::async_runtime::block_on(update.download_and_install(|_, _| {}, || {}));
+                });
+            }
 
             // Only a real second launch raises the window: the knock carries a marker, and every
             // other connection (a browser extension probing for the app, a port scanner) is closed
@@ -186,7 +198,7 @@ fn main() {
             let open_i = MenuItem::with_id(app, "open", "Open Universal Wrapped", true, None::<&str>)?;
             let auto_i = CheckMenuItem::with_id(app, "autostart", "Start with Windows", true, wrapped::autostart::is_enabled(), None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit (stops tracking)", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&open_i, &auto_i, &quit_i])?;
+            let menu = Menu::with_items(app, &[&open_i, &auto_i, &update_i, &quit_i])?;
             let auto_item = auto_i.clone();
             let mut tray = TrayIconBuilder::new();
             if let Some(icon) = app.default_window_icon() {
@@ -208,6 +220,9 @@ fn main() {
                         let _ = wrapped::autostart::set(want);
                         let _ = auto_item.set_checked(wrapped::autostart::is_enabled());
                     }
+                    // The one deliberate action that installs an update: the item names the
+                    // version, so clicking it is a decision, not a surprise.
+                    "update" => wrapped::update::request_install(),
                     "quit" => app.exit(0),
                     _ => {}
                 })

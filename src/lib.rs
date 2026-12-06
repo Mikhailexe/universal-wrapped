@@ -20,6 +20,7 @@ pub mod sites;
 pub mod spotify;
 pub mod stats;
 pub mod tracker;
+pub mod update;
 pub mod util;
 pub mod wake;
 pub mod youtube;
