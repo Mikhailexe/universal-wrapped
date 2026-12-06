@@ -1,4 +1,5 @@
 use rusqlite::{params, Connection};
+use std::path::PathBuf;
 
 /// Where the database lives. One canonical file, so the app, the page and the command line can
 /// never read different ones: `--db` when given, then `WRAPPED_DB`, then the user's data folder
@@ -340,21 +341,92 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
         let scrubbed: i64 = conn
             .query_row("SELECT COUNT(*) FROM app_settings WHERE key = 'web_visits_scrubbed'", [], |r| r.get(0))
             .unwrap_or(0);
-        if scrubbed == 0 {
-            crate::sites::scrub_history(conn);
-            let _ = conn.execute(
-                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('web_visits_scrubbed', x'31')",
-                [],
-            );
-        }
-        if !had_kind {
-            // Rows written before this column existed were all counted as videos, which is the bug
-            // he hit: a 100k-row export showed up as 100k videos. Classify them once, here, so he
-            // does not have to re-import anything and nothing is deleted.
-            let _ = crate::youtube::reclassify(conn);
+        // Both one-time migrations rewrite rows in place and cannot be undone, so they run only
+        // behind a full copy of the file, taken the same way the manual reclassify takes its copy.
+        // Nothing is migrated when that copy cannot be made: the app says so instead of rewriting a
+        // file that has no backup. An empty table has nothing to migrate, so a fresh install never
+        // produces a backup, and the marker row plus the new column are what stop a second open
+        // from backing up or migrating again.
+        let visits: i64 = conn.query_row("SELECT COUNT(*) FROM web_visits", [], |r| r.get(0)).unwrap_or(0);
+        let watches: i64 = conn.query_row("SELECT COUNT(*) FROM youtube_watches", [], |r| r.get(0)).unwrap_or(0);
+        let needs_scrub = scrubbed == 0 && visits > 0;
+        let needs_kind = !had_kind && watches > 0;
+        if needs_scrub || needs_kind {
+            match migrate_behind_a_backup(conn, needs_scrub, needs_kind, backup_before_migration) {
+                Ok(_) => {
+                    if let Ok(mut g) = MIGRATION_BACKUP_ERROR.lock() {
+                        *g = None;
+                    }
+                }
+                Err(e) => {
+                    eprintln!("Nothing was migrated: {}", e);
+                    if let Ok(mut g) = MIGRATION_BACKUP_ERROR.lock() {
+                        *g = Some(e);
+                    }
+                }
+            }
         }
     }
     Ok(())
+}
+
+/// Why the one-time migration did not run, when the copy it needs could not be made. The page reads
+/// this so the app can say it, instead of leaving the rows as they were and saying nothing.
+static MIGRATION_BACKUP_ERROR: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+pub fn migration_backup_error() -> Option<String> {
+    MIGRATION_BACKUP_ERROR.lock().ok().and_then(|g| g.clone())
+}
+
+/// Runs the one-time migrations, but only once `backup` has made a full copy of the file. Kept as
+/// its own function so the rule "no backup, no migration" is testable without a filesystem trick.
+fn migrate_behind_a_backup<F>(conn: &Connection, scrub: bool, reclassify: bool, backup: F) -> Result<PathBuf, String>
+where
+    F: FnOnce(&Connection) -> Result<PathBuf, String>,
+{
+    let copy = backup(conn)?;
+    if scrub {
+        crate::sites::scrub_history(conn);
+        let _ = conn.execute(
+            "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('web_visits_scrubbed', x'31')",
+            [],
+        );
+    }
+    if reclassify {
+        // Rows written before this column existed were all counted as videos, which is the bug he
+        // hit: a 100k-row export showed up as 100k videos. Classified once, so he does not have to
+        // re-import anything and nothing is deleted.
+        let _ = crate::youtube::reclassify(conn);
+    }
+    Ok(copy)
+}
+
+/// Copies the database next to itself before a migration rewrites rows, named the way the manual
+/// reclassify names its copy: `<file>.bak-YYYYMMDD-HHMMSS`. VACUUM INTO writes a complete copy even
+/// though the live file runs in WAL mode, where the main file alone can be missing the newest
+/// writes. The copy is kept; nothing deletes it.
+fn backup_before_migration(conn: &Connection) -> Result<PathBuf, String> {
+    use chrono::Local;
+    let path = conn
+        .path()
+        .filter(|p| !p.is_empty())
+        .ok_or("this database has no file to copy")?
+        .to_string();
+    let stamp = Local::now().format("%Y%m%d-%H%M%S");
+    let mut n = 0u32;
+    let dest = loop {
+        let name = if n == 0 { format!("{}.bak-{}", path, stamp) } else { format!("{}.bak-{}-{}", path, stamp, n) };
+        if !PathBuf::from(&name).exists() {
+            break name;
+        }
+        n += 1;
+        if n > 1000 {
+            return Err("cannot find a free name for the backup".to_string());
+        }
+    };
+    conn.execute("VACUUM INTO ?1", [&dest])
+        .map_err(|e| format!("could not copy the database to {} before migrating: {}", dest, e))?;
+    Ok(PathBuf::from(dest))
 }
 
 /// Serializes the schema work in `init` inside this process.
@@ -397,6 +469,73 @@ mod tests {
     /// is how browsing history ended up missing from the export and from a full delete, so this
     /// compares the registry with the file itself, in both directions: a table added to `init` and
     /// forgotten in the registry fails here, and so does a registry entry with no table behind it.
+    /// The migrations rewrite rows in place and cannot be undone, so a full copy of the file has to
+    /// exist first, holding the rows exactly as they were, and a second open must not make another.
+    #[test]
+    fn a_migration_backup_is_taken_before_the_scrub() {
+        let dir = std::env::temp_dir().join(format!("uw-bak-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dbp = dir.join("wrapped.db");
+        let ps = dbp.to_str().unwrap();
+        let c = open(ps).unwrap();
+        c.execute(
+            "INSERT INTO web_visits (minute, host, url, title) VALUES (1700000000, 'example.com', 'https://example.com/a?q=secret', 'A page')",
+            [],
+        )
+        .unwrap();
+        // The marker is what a version before this change would not have written.
+        c.execute("DELETE FROM app_settings WHERE key = 'web_visits_scrubbed'", []).unwrap();
+        init(&c).unwrap();
+        let url: String = c.query_row("SELECT url FROM web_visits", [], |r| r.get(0)).unwrap();
+        assert_eq!(url, "https://example.com", "the scrub ran");
+        let baks: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.contains(".bak-"))
+            .collect();
+        assert_eq!(baks.len(), 1, "one backup, named the way the manual reclassify names it: {:?}", baks);
+        assert!(baks[0].starts_with("wrapped.db.bak-"), "{:?}", baks);
+        let b = Connection::open(dir.join(&baks[0])).unwrap();
+        let before: String = b.query_row("SELECT url FROM web_visits", [], |r| r.get(0)).unwrap();
+        assert!(before.contains("/a?q=secret"), "the backup has the rows as they were: {}", before);
+        // Opening again must not scrub or back up a second time.
+        init(&c).unwrap();
+        let again = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".bak-"))
+            .count();
+        assert_eq!(again, 1, "a second open made another backup");
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// If the copy cannot be made, nothing is migrated: the rows stay exactly as they were and the
+    /// app is told why, rather than rewriting a file that has no backup.
+    #[test]
+    fn a_failed_backup_stops_the_migration() {
+        let dir = std::env::temp_dir().join(format!("uw-bak-fail-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let dbp = dir.join("wrapped.db");
+        let c = open(dbp.to_str().unwrap()).unwrap();
+        c.execute(
+            "INSERT INTO web_visits (minute, host, url, title) VALUES (1700000001, 'example.com', 'https://example.com/b?q=secret', 'A page')",
+            [],
+        )
+        .unwrap();
+        let r = migrate_behind_a_backup(&c, true, false, |_| Err("the disk is full".to_string()));
+        assert!(r.is_err(), "a migration without a backup has to fail");
+        let url: String = c.query_row("SELECT url FROM web_visits", [], |r| r.get(0)).unwrap();
+        assert!(url.contains("/b?q=secret"), "the rows were rewritten without a backup: {}", url);
+        let marker: i64 = c.query_row("SELECT COUNT(*) FROM app_settings WHERE key = 'web_visits_scrubbed'", [], |r| r.get(0)).unwrap();
+        assert_eq!(marker, 0, "the marker must not claim a scrub that never ran");
+        drop(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn database_table_registry_matches_schema() {
         let conn = Connection::open_in_memory().unwrap();

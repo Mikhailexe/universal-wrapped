@@ -239,6 +239,9 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
                     }
                 }
                 o.insert("github".to_string(), gh);
+                // Why a one-time migration was held back, when the copy it needs could not be made.
+                // Nothing was rewritten in that case, and the page has to be able to say so.
+                o.insert("migration_backup_error".to_string(), json!(crate::db::migration_backup_error()));
             }
             ("200 OK", "application/json; charset=utf-8", v.to_string())
         }
@@ -935,6 +938,8 @@ mod tests {
         assert!(!v["github"]["token_error"].as_str().unwrap_or("").is_empty());
         // Neither the token nor the encrypted bytes may ever appear in the answer.
         assert!(!body.contains("01020304"), "{}", body);
+        // A migration held back for want of a backup has to be reportable, so the page can say it.
+        assert!(v.get("migration_backup_error").is_some(), "{}", body);
     }
 
     /// A saved token this account cannot read has to reach the person, not just the log: the page
