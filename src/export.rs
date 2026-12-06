@@ -1,21 +1,14 @@
 //! Export and delete of everything this app collected. Local only: the export is a file the
 //! browser downloads from the app's own server, and delete empties the same file in place.
 
+use crate::db;
 use rusqlite::{types::ValueRef, Connection};
 use serde_json::{json, Map, Value};
 use std::path::Path;
 
-/// Every table the app writes. Keep in sync with db::init.
-pub const TABLES: &[&str] = &[
-    "samples",
-    "spotify_plays",
-    "youtube_watches",
-    "github_events",
-    "github_commits",
-    "github_repos",
-    "github_repo_languages",
-    "github_sync",
-];
+/// The scopes the delete page offers. `every_history_table_is_in_a_scope` proves each table the
+/// app writes is reachable from one of them, so no source can be deleted in the app but missed here.
+pub const SCOPES: &[&str] = &["all", "screen", "spotify", "youtube", "github"];
 
 fn rows_json(conn: &Connection, table: &str) -> rusqlite::Result<Vec<Value>> {
     let mut st = conn.prepare(&format!("SELECT * FROM {}", table))?;
@@ -46,9 +39,19 @@ pub fn all_json(conn: &Connection) -> Result<String, String> {
     out.insert("format".into(), json!(1));
     out.insert("exported_at".into(), json!(crate::recap::rfc3339_utc(chrono::Local::now().timestamp())));
     out.insert("db".into(), json!(conn.path().unwrap_or_default()));
-    for t in TABLES {
+    // Settings are not history. That table holds the GitHub token, encrypted for this Windows
+    // account, and the export is a plain file anyone could open; it is left out on purpose and the
+    // document says so, so a person comparing the file with the app sees a decision, not a gap.
+    out.insert(
+        "not_included".into(),
+        json!(format!(
+            "{}: the app's settings and the saved GitHub token are never exported",
+            db::settings_tables().join(", ")
+        )),
+    );
+    for t in db::history_tables() {
         let rows = rows_json(conn, t).map_err(|e| format!("{}: {}", t, e))?;
-        out.insert((*t).to_string(), json!(rows));
+        out.insert(t.to_string(), json!(rows));
     }
     serde_json::to_string(&Value::Object(out)).map_err(|e| e.to_string())
 }
@@ -66,7 +69,7 @@ fn scope_label(scope: &str) -> &'static str {
 
 fn tables_for(scope: &str) -> Option<Vec<&'static str>> {
     Some(match scope {
-        "all" => TABLES.to_vec(),
+        "all" => db::history_tables(),
         "screen" => vec!["samples"],
         "spotify" => vec!["spotify_plays"],
         "youtube" => vec!["youtube_watches"],
@@ -114,6 +117,15 @@ pub fn delete(conn: &Connection, scope: &str, also_imports: bool) -> Result<Valu
         let n = tx.execute(&format!("DELETE FROM {}", t), []).map_err(|e| format!("{}: {}", t, e))?;
         removed.insert((*t).to_string(), json!(n));
     }
+    // A full delete takes the app's own settings with it, the saved token included: the point of
+    // the button is to leave nothing about him in the file. Deleting one source leaves them alone,
+    // because the token and the page choices are not that source's data.
+    if scope == "all" {
+        for t in db::settings_tables() {
+            let n = tx.execute(&format!("DELETE FROM {}", t), []).map_err(|e| format!("{}: {}", t, e))?;
+            removed.insert(t.to_string(), json!(n));
+        }
+    }
     tx.commit().map_err(|e| e.to_string())?;
     let _ = conn.execute("VACUUM", []);
     let imports_removed = if also_imports { remove_imports(conn, scope) } else { 0 };
@@ -121,7 +133,8 @@ pub fn delete(conn: &Connection, scope: &str, also_imports: bool) -> Result<Valu
         "ok": true,
         "removed": removed,
         "imports_removed": imports_removed,
-        "message": format!("Deleted {}{}.", scope_label(scope),
+        "message": format!("Deleted {}{}{}.", scope_label(scope),
+            if scope == "all" { ", including the saved settings and the GitHub token" } else { "" },
             if imports_removed > 0 { format!(" and {} raw file(s) in imports", imports_removed) } else { String::new() }),
     }))
 }
@@ -155,33 +168,47 @@ mod tests {
         assert_eq!(v["spotify_plays"][0]["source"], "live");
     }
 
-    /// Every table the app writes, as the schema creates them today. A literal on purpose: the
-    /// export has to cover this list, and it fails until the code agrees with it.
-    const APP_TABLES: &[&str] = &[
-        "samples",
-        "github_events",
-        "github_commits",
-        "github_repos",
-        "github_repo_languages",
-        "github_sync",
-        "youtube_watches",
-        "spotify_plays",
-        "other_media",
-        "web_visits",
-        "web_sites",
-        "web_icons",
-        "web_hidden",
-        "app_names",
-    ];
-
     #[test]
     fn export_holds_every_registered_table() {
         let conn = seeded();
         let v: Value = serde_json::from_str(&all_json(&conn).unwrap()).unwrap();
-        for t in APP_TABLES {
-            assert!(v.get(*t).map_or(false, |x| x.is_array()), "the export leaves out {}", t);
+        for t in crate::db::history_tables() {
+            assert!(v.get(t).map_or(false, |x| x.is_array()), "the export leaves out {}", t);
         }
         assert!(v.get("app_settings").is_none(), "the export must never carry the saved token");
+        assert!(v["not_included"].as_str().unwrap_or("").contains("app_settings"));
+    }
+
+    #[test]
+    fn export_includes_browser_history() {
+        let conn = seeded();
+        conn.execute(
+            "INSERT INTO web_visits (minute, host, url, title) VALUES (1000,'x.com','https://x.com','X')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO web_sites (host, name, color, created_at) VALUES ('x.com','X','#000','2026-12-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO web_icons (host, bytes, mime, fetched_at) VALUES ('x.com', x'00','image/png','2026-12-01T00:00:00Z')", []).unwrap();
+        conn.execute("INSERT INTO app_names (app, name, created_at) VALUES ('code.exe','VS Code','2026-12-01T00:00:00Z')", []).unwrap();
+        let v: Value = serde_json::from_str(&all_json(&conn).unwrap()).unwrap();
+        for t in ["web_visits", "web_sites", "web_icons", "app_names"] {
+            assert_eq!(v[t].as_array().unwrap().len(), 1, "{} is missing or empty", t);
+        }
+        // The icon bytes themselves are not a JSON value, and a placeholder is honest about it.
+        assert!(v["web_icons"][0]["bytes"].is_null());
+        assert_eq!(v["web_icons"][0]["mime"], "image/png");
+    }
+
+    #[test]
+    fn every_history_table_is_in_a_scope() {
+        for t in crate::db::history_tables() {
+            let reachable = SCOPES.iter().any(|s| tables_for(s).map_or(false, |list| list.contains(&t)));
+            assert!(reachable, "{} cannot be deleted from any scope", t);
+        }
     }
 
     #[test]

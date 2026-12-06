@@ -6,7 +6,9 @@
 
 use rusqlite::{params, Connection, OptionalExtension};
 
-const KEY: &str = "github_token";
+/// The key this token lives under in `app_settings`. Public because the table registry names it as
+/// a secret, so nothing can treat it as an ordinary preference.
+pub const KEY: &str = "github_token";
 
 /// Saves a token the user pasted into the app. Encrypted before it touches the database.
 pub fn save(conn: &Connection, token: &str) -> Result<(), String> {

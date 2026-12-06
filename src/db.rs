@@ -136,6 +136,58 @@ fn open_once(path: &str, busy: std::time::Duration) -> rusqlite::Result<Connecti
     Ok(conn)
 }
 
+/// What a table is for. Export, delete and merge read this instead of keeping their own lists:
+/// three lists that drifted apart is how browsing history ended up missing from the export.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum TableKind {
+    /// Rows the app collected about the person: exported, deleted with their source, and merged
+    /// from an older file.
+    History,
+    /// Settings the person made in the app. The same table holds the GitHub token, which is why it
+    /// is never exported and never merged, and why a full delete clears it.
+    Settings,
+}
+
+pub struct TableDef {
+    pub name: &'static str,
+    pub kind: TableKind,
+}
+
+/// Every table `init` creates, in one place. `database_table_registry_matches_schema` fails when
+/// this and the schema disagree in either direction, so a table cannot quietly escape export,
+/// delete and merge again. SQLite's own `sqlite_*` tables are never listed.
+pub const TABLES: &[TableDef] = &[
+    TableDef { name: "samples", kind: TableKind::History },
+    TableDef { name: "github_events", kind: TableKind::History },
+    TableDef { name: "github_commits", kind: TableKind::History },
+    TableDef { name: "github_repos", kind: TableKind::History },
+    TableDef { name: "github_repo_languages", kind: TableKind::History },
+    TableDef { name: "github_sync", kind: TableKind::History },
+    TableDef { name: "youtube_watches", kind: TableKind::History },
+    TableDef { name: "spotify_plays", kind: TableKind::History },
+    TableDef { name: "other_media", kind: TableKind::History },
+    TableDef { name: "web_visits", kind: TableKind::History },
+    TableDef { name: "web_sites", kind: TableKind::History },
+    TableDef { name: "web_icons", kind: TableKind::History },
+    TableDef { name: "web_hidden", kind: TableKind::History },
+    TableDef { name: "app_names", kind: TableKind::History },
+    TableDef { name: "app_settings", kind: TableKind::Settings },
+];
+
+/// The keys in `app_settings` that hold an encrypted secret rather than a preference. Named here
+/// so the token is handled as a secret on purpose: it is the reason that table is never exported.
+pub const SECRET_SETTING_KEYS: &[&str] = &[crate::secrets::KEY];
+
+/// The tables that hold collected history, in schema order.
+pub fn history_tables() -> Vec<&'static str> {
+    TABLES.iter().filter(|t| t.kind == TableKind::History).map(|t| t.name).collect()
+}
+
+/// The tables that hold the person's own settings and secrets.
+pub fn settings_tables() -> Vec<&'static str> {
+    TABLES.iter().filter(|t| t.kind == TableKind::Settings).map(|t| t.name).collect()
+}
+
 pub fn init(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS samples (
@@ -322,6 +374,36 @@ pub fn insert_sample(conn: &Connection, ts: i64, app: &str, title: &str) -> rusq
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The registry is the one place that says which tables the app owns. Three lists kept by hand
+    /// is how browsing history ended up missing from the export and from a full delete, so this
+    /// compares the registry with the file itself, in both directions: a table added to `init` and
+    /// forgotten in the registry fails here, and so does a registry entry with no table behind it.
+    #[test]
+    fn database_table_registry_matches_schema() {
+        let conn = Connection::open_in_memory().unwrap();
+        init(&conn).unwrap();
+        let mut st = conn
+            .prepare(
+                "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' \
+                 ORDER BY name",
+            )
+            .unwrap();
+        let live: Vec<String> = st.query_map([], |r| r.get::<_, String>(0)).unwrap().flatten().collect();
+        let mut registered: Vec<String> = TABLES.iter().map(|t| t.name.to_string()).collect();
+        registered.sort();
+        assert_eq!(registered, live, "the registry and the schema must name the same tables");
+
+        for t in TABLES {
+            assert!(!t.name.starts_with("sqlite_"), "{} is SQLite's own table, not ours", t.name);
+            assert!(!t.name.trim().is_empty());
+        }
+        // The token is a named secret, not an ordinary row, and its table is settings, not history.
+        assert!(SECRET_SETTING_KEYS.contains(&crate::secrets::KEY));
+        assert!(settings_tables().contains(&"app_settings"));
+        assert!(!history_tables().contains(&"app_settings"));
+        assert_eq!(history_tables().len() + settings_tables().len(), TABLES.len());
+    }
 
     /// The desktop app opens this file from several threads at once, and two openings that start
     /// together used to collide on the WAL switch: SQLite answers "database is locked" without

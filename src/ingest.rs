@@ -212,14 +212,12 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
             let rows = st.query_map([], |r| r.get::<_, String>(0)).map_err(|e| e.to_string())?;
             rows.flatten().collect()
         };
-        // Every table the app writes, not only the ones the tracker and the three imports fill: a
-        // merged file that loses the websites, the names he gave them or the GitHub sync marker is
-        // a file that lies about what it holds.
-        for t in [
-            "samples", "github_events", "github_commits", "github_repos", "github_repo_languages",
-            "github_sync", "youtube_watches", "spotify_plays", "other_media",
-            "web_visits", "web_sites", "web_icons", "web_hidden", "app_names",
-        ] {
+        // Every history table the app writes, from the one registry, not only the ones the tracker
+        // and the three imports fill: a merged file that loses the websites, the names he gave them
+        // or the GitHub sync marker is a file that lies about what it holds. Settings are not
+        // history and stay out: an older file's token is encrypted for another Windows account, and
+        // copying it over would break the token that works here.
+        for t in crate::db::history_tables() {
             if !tables.iter().any(|x| x == t) {
                 continue;
             }
@@ -364,8 +362,21 @@ mod tests {
             "youtube_watches", "spotify_plays", "web_visits", "web_sites", "web_icons", "web_hidden",
             "app_names", "other_media",
         ];
+        // The settings table never crosses over: an older file's token is encrypted for whatever
+        // Windows account wrote it, so copying it here would break the token that works.
+        other.execute("INSERT INTO app_settings (key, value) VALUES ('github_token', x'0102')", []).unwrap();
+        // The literal list above is the point of the test, but a table added to the registry must
+        // not slip past it. `samples` has its own test above.
+        for t in crate::db::history_tables() {
+            if t != "samples" {
+                assert!(tables.contains(&t), "{} has no row in this merge test", t);
+            }
+        }
+
         let out = merge_other(&target, b.to_str().unwrap());
         assert_eq!(out["ok"], serde_json::json!(true), "{}", out);
+        let settings: i64 = target.query_row("SELECT COUNT(*) FROM app_settings", [], |r| r.get(0)).unwrap();
+        assert_eq!(settings, 0, "the token from another file must not be merged in");
         for t in tables {
             let n: i64 = target.query_row(&format!("SELECT COUNT(*) FROM {}", t), [], |r| r.get(0)).unwrap();
             assert_eq!(n, 1, "{} should arrive with its one row", t);
