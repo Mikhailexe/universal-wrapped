@@ -38,16 +38,70 @@ pub fn has_stored(conn: &Connection) -> bool {
         .is_some()
 }
 
-/// The token, decrypted, for the request that needs it. None when nothing is stored or the blob
-/// cannot be read by this account any more.
-pub fn load(conn: &Connection) -> Option<String> {
-    let blob: Vec<u8> = conn
+/// What the app knows about the saved token. Three states, because "no token" and "a token this
+/// Windows account can no longer read" ask different things of the person: one is a choice, the
+/// other is a problem to fix.
+#[derive(Debug, PartialEq)]
+pub enum Token {
+    /// Nothing saved.
+    None,
+    /// Saved and readable. Holds the token itself, for the one request that needs it.
+    Ready(String),
+    /// Saved, but this Windows account cannot decrypt it any more: a restored backup, a new Windows
+    /// profile, a database copied from another PC.
+    Unreadable(String),
+}
+
+pub fn state(conn: &Connection) -> Token {
+    let blob: Vec<u8> = match conn
         .query_row("SELECT value FROM app_settings WHERE key = ?1", params![KEY], |r| r.get(0))
         .optional()
         .ok()
-        .flatten()?;
-    let plain = unprotect(&blob).ok()?;
-    String::from_utf8(plain).ok().filter(|t| !t.trim().is_empty())
+        .flatten()
+    {
+        Some(b) => b,
+        None => return Token::None,
+    };
+    match unprotect(&blob) {
+        Ok(plain) => match String::from_utf8(plain) {
+            Ok(t) if !t.trim().is_empty() => Token::Ready(t),
+            Ok(_) => Token::Unreadable("the saved token is empty".to_string()),
+            Err(_) => Token::Unreadable("the saved token is not text".to_string()),
+        },
+        Err(e) => Token::Unreadable(e),
+    }
+}
+
+/// The token, for the request that needs it. None when nothing is stored or the blob cannot be read
+/// by this account any more.
+pub fn load(conn: &Connection) -> Option<String> {
+    match state(conn) {
+        Token::Ready(t) => Some(t),
+        _ => None,
+    }
+}
+
+/// Why a stored token cannot be used, when it cannot. None when there is nothing stored, or it works.
+pub fn problem(conn: &Connection) -> Option<String> {
+    match state(conn) {
+        Token::Unreadable(e) => Some(e),
+        _ => None,
+    }
+}
+
+/// What the status API says about the token. Never the token and never the encrypted blob: only
+/// which of the three states it is in, and why when it cannot be read.
+pub fn status_fields(conn: &Connection) -> serde_json::Value {
+    let (state, error) = match state(conn) {
+        Token::None => ("none", None),
+        Token::Ready(_) => ("ready", None),
+        Token::Unreadable(e) => ("unreadable", Some(e)),
+    };
+    serde_json::json!({
+        "token_stored": has_stored(conn),
+        "token_state": state,
+        "token_error": error,
+    })
 }
 
 pub fn forget(conn: &Connection) -> Result<(), String> {
@@ -116,6 +170,30 @@ mod tests {
         let conn = Connection::open_in_memory().unwrap();
         conn.execute_batch("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value BLOB NOT NULL);").unwrap();
         conn
+    }
+
+    /// A missing token and a token this account cannot read look the same to the sync, and they must
+    /// not look the same to the person: one is public mode by choice, the other is a problem.
+    #[test]
+    fn token_status_distinguishes_missing_from_unreadable() {
+        let c = db();
+        assert_eq!(state(&c), Token::None);
+        assert!(problem(&c).is_none());
+        let f = status_fields(&c);
+        assert_eq!(f["token_state"], "none");
+        assert_eq!(f["token_stored"], false);
+        assert!(f["token_error"].is_null());
+
+        // A blob this account cannot decrypt, which is what a restored backup looks like.
+        c.execute("INSERT INTO app_settings (key, value) VALUES (?1, x'01020304')", params![KEY]).unwrap();
+        assert!(matches!(state(&c), Token::Unreadable(_)), "{:?}", state(&c));
+        assert!(problem(&c).is_some(), "the app has to be able to say why");
+        let f = status_fields(&c);
+        assert_eq!(f["token_state"], "unreadable");
+        assert_eq!(f["token_stored"], true);
+        assert!(!f["token_error"].as_str().unwrap_or("").is_empty());
+        // Neither the token nor the encrypted bytes are ever in the answer.
+        assert!(!f.to_string().contains("01020304"), "{}", f);
     }
 
     #[test]

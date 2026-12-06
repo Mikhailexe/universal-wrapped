@@ -229,7 +229,14 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
             if let Some(o) = v.as_object_mut() {
                 let mut gh = crate::autosync::status_json();
                 if let Some(g) = gh.as_object_mut() {
-                    g.insert("token_stored".to_string(), json!(crate::secrets::has_stored(conn)));
+                    // Whether a token is saved, whether this account can read it, and why not. The
+                    // page needs the difference: public mode by choice is not the same as a token
+                    // that stopped working.
+                    if let Some(fields) = crate::secrets::status_fields(conn).as_object() {
+                        for (k, v) in fields {
+                            g.insert(k.clone(), v.clone());
+                        }
+                    }
                 }
                 o.insert("github".to_string(), gh);
             }
@@ -834,6 +841,34 @@ pub fn serve_listener(listener: TcpListener, db_path: &str) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
+    /// The status the page reads has to tell "no token" apart from "a token this account cannot
+    /// read", or a broken token looks exactly like a deliberate choice to stay public.
+    #[test]
+    fn status_api_reports_decryption_failure() {
+        let c = mem();
+        let (_, _, body) = route(&c, "GET", "/api/status");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["github"]["token_state"], "none", "{}", body);
+        assert_eq!(v["github"]["token_stored"], false);
+
+        c.execute("INSERT INTO app_settings (key, value) VALUES ('github_token', x'01020304')", []).unwrap();
+        let (_, _, body) = route(&c, "GET", "/api/status");
+        let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(v["github"]["token_state"], "unreadable", "{}", body);
+        assert_eq!(v["github"]["token_stored"], true);
+        assert!(!v["github"]["token_error"].as_str().unwrap_or("").is_empty());
+        // Neither the token nor the encrypted bytes may ever appear in the answer.
+        assert!(!body.contains("01020304"), "{}", body);
+    }
+
+    /// A saved token this account cannot read has to reach the person, not just the log: the page
+    /// used to say only "token saved" or "no token", which made a broken token look like a choice.
+    #[test]
+    fn ui_displays_unreadable_token_warning() {
+        let html = include_str!("../assets/index.html");
+        assert!(html.contains("data.tokenUnreadableWhy"), "the built page is missing the warning");
+        assert!(html.contains("cannot decrypt it"), "the built page is missing the wording");
+    }
     /// Sends one raw HTTP request to `handle` over a real socket and returns the whole reply.
     fn raw(request: &str) -> String {
         use std::io::{Read, Write};

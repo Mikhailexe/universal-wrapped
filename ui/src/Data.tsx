@@ -4,7 +4,7 @@ import { t, tf, label, type Key } from "./i18n";
 
 type Msg = { ok: boolean; text: string } | null;
 type Info = Record<string, number | string> | null;
-type GhLive = { mode: string; refresh_minutes: number; last_ok_s_ago: number | null; error: string; busy: boolean; token_stored?: boolean };
+type GhLive = { mode: string; refresh_minutes: number; last_ok_s_ago: number | null; error: string; busy: boolean; token_stored?: boolean; token_state?: string; token_error?: string | null };
 
 function ago(s: number): string {
   if (s < 60) return `${s} s ago`;
@@ -446,7 +446,13 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
       <section className="p-sec p-wide">
         <div className="p-sechead">
           <span className="p-lb">{t("data.githubHead")}</span>
-          <span className="p-lb p-lb-2">{gh?.token_stored ? t("data.tokenSaved") : t("data.publicOnly")}</span>
+          <span className="p-lb p-lb-2">
+            {gh?.token_state === "unreadable"
+              ? t("data.tokenUnreadable")
+              : gh?.token_stored
+                ? t("data.tokenSaved")
+                : t("data.publicOnly")}
+          </span>
         </div>
         <div className="p-grid2">
           <div>
@@ -488,10 +494,15 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
                 <span className="v" style={{ fontSize: 12 }}>{gh?.token_stored ? t("data.saved") : t("data.none")}</span>
               </div>
               <div className="note">
-                {gh?.token_stored
+                {gh?.token_state === "unreadable"
                   ? t("data.tokenEnc")
-                  : t("data.publicOnlyRefresh")}
+                  : gh?.token_stored
+                    ? t("data.tokenEnc")
+                    : t("data.publicOnlyRefresh")}
               </div>
+              {gh?.token_state === "unreadable" && (
+                <div className="note" style={{ color: "var(--acc)" }}>{t("data.tokenUnreadableWhy")}</div>
+              )}
             </div>
           </div>
         </div>
