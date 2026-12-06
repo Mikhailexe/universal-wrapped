@@ -23,10 +23,23 @@ fn fail(msg: impl Into<String>) -> Value {
 
 const MAX_UNZIPPED: u64 = 4_000_000_000;
 
-fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
+fn too_much_history(cap: u64) -> String {
+    if cap >= 1_000_000_000 {
+        format!("The ZIP holds more than {} GB of history files, which is not a normal export.", cap / 1_000_000_000)
+    } else {
+        format!("The ZIP holds more than {} bytes of history files, which is not a normal export.", cap)
+    }
+}
+
+/// Reads a ZIP, keeping only the history files in it. `cap` is the total number of bytes that may be
+/// written out, counted as they are written: an entry's declared size can lie, so the limit follows
+/// what actually comes out of the archive, added up across every entry.
+fn extract_zip_capped(zip_path: &Path, dest: &Path, cap: u64) -> Result<(), String> {
+    use std::io::Write;
     let f = fs::File::open(zip_path).map_err(|e| e.to_string())?;
     let mut z = zip::ZipArchive::new(f).map_err(|e| format!("This is not a readable ZIP file: {}", e))?;
     let mut total: u64 = 0;
+    let mut buf = vec![0u8; 64 * 1024];
     for i in 0..z.len() {
         let mut entry = z.by_index(i).map_err(|e| e.to_string())?;
         let Some(rel) = entry.enclosed_name() else { continue };
@@ -35,28 +48,54 @@ fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
         if !entry.is_dir() && !(name.ends_with(".json") || name.ends_with(".html")) {
             continue;
         }
-        total = total.saturating_add(entry.size());
-        if total > MAX_UNZIPPED {
-            return Err("The ZIP holds more than 4 GB of history files, which is not a normal export.".into());
-        }
         let out = dest.join(rel);
         if entry.is_dir() {
             fs::create_dir_all(&out).map_err(|e| e.to_string())?;
-        } else {
-            if let Some(parent) = out.parent() {
-                fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            continue;
+        }
+        if let Some(parent) = out.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        let mut o = fs::File::create(&out).map_err(|e| e.to_string())?;
+        loop {
+            let n = std::io::Read::read(&mut entry, &mut buf).map_err(|e| e.to_string())?;
+            if n == 0 {
+                break;
             }
-            let mut o = fs::File::create(&out).map_err(|e| e.to_string())?;
-            // The declared size can lie, so the copy itself is capped too.
-            std::io::copy(&mut std::io::Read::take(&mut entry, MAX_UNZIPPED), &mut o).map_err(|e| e.to_string())?;
+            total = total.saturating_add(n as u64);
+            if total > cap {
+                return Err(too_much_history(cap));
+            }
+            o.write_all(&buf[..n]).map_err(|e| e.to_string())?;
         }
     }
     Ok(())
 }
 
+fn extract_zip(zip_path: &Path, dest: &Path) -> Result<(), String> {
+    extract_zip_capped(zip_path, dest, MAX_UNZIPPED)
+}
+
+/// A folder that is removed when it goes out of scope, whatever happened inside it. A failed import
+/// used to depend on every error path remembering to clean up, and one that forgot left the
+/// unpacked files behind for good.
+struct TempDir(PathBuf);
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// The first ten characters of a date, for the card. Counted in characters, not bytes: an export
+/// can hold Arabic-Indic digits, and slicing those by byte index panicked.
+fn head(s: &str) -> String {
+    s.chars().take(10).collect()
+}
+
 fn range(first: &Option<String>, last: &Option<String>) -> String {
     match (first, last) {
-        (Some(a), Some(b)) => format!(", from {} to {}", &a[..a.len().min(10)], &b[..b.len().min(10)]),
+        (Some(a), Some(b)) => format!(", from {} to {}", head(a), head(b)),
         _ => String::new(),
     }
 }
@@ -83,7 +122,13 @@ fn percent_decode(s: &str) -> String {
         out.push(b[i]);
         i += 1;
     }
-    String::from_utf8_lossy(&out).to_string()
+    // The escapes are UTF-8 bytes: an Arabic name arrives as %D9%85..., so the whole buffer is read
+    // as UTF-8 at once. A half-finished escape is not valid UTF-8, and then the name he picked is
+    // kept exactly as it came rather than printed with replacement characters in it.
+    match String::from_utf8(out) {
+        Ok(v) => v,
+        Err(_) => s.to_string(),
+    }
 }
 
 pub fn import_upload(conn: &Connection, target: &str, upload: &Path) -> Value {
@@ -101,12 +146,13 @@ pub fn import_upload(conn: &Connection, target: &str, upload: &Path) -> Value {
         .chars()
         .filter(|c| !c.is_control() && !matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
         .collect();
-    let work = std::env::temp_dir().join(format!(
+    let work_dir = TempDir(std::env::temp_dir().join(format!(
         "wrapped-import-{}-{}",
         std::process::id(),
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)
-    ));
-    if let Err(e) = fs::create_dir_all(&work) {
+    )));
+    let work = &work_dir.0;
+    if let Err(e) = fs::create_dir_all(work) {
         return fail(format!("cannot create a temp folder: {}", e));
     }
     let file: PathBuf = work.join(if !safe_name.is_empty() {
@@ -118,7 +164,6 @@ pub fn import_upload(conn: &Connection, target: &str, upload: &Path) -> Value {
     });
     if fs::rename(upload, &file).is_err() {
         if let Err(e) = fs::copy(upload, &file) {
-            let _ = fs::remove_dir_all(&work);
             return fail(format!("cannot save the upload: {}", e));
         }
         let _ = fs::remove_file(upload);
@@ -142,7 +187,6 @@ pub fn import_upload(conn: &Connection, target: &str, upload: &Path) -> Value {
             }
         }
     }
-    let _ = fs::remove_dir_all(&work);
     result
 }
 
@@ -452,6 +496,92 @@ mod tests {
     /// tracker and the imports fill are not all of it: the websites, the names he gave them and the
     /// GitHub sync marker are part of the record, and a merge that drops them makes a synced
     /// database read as never synced.
+    /// A date in an export can arrive in Arabic-Indic digits, and taking the first ten bytes of one
+    /// panicked. The card only needs the first ten characters.
+    #[test]
+    fn range_handles_multibyte_dates() {
+        let out = range(&Some("٢٠٢٤-٠١-٣١T23:59:00".to_string()), &Some("٢٠٢٤-٠٢-٠١T00:00:00".to_string()));
+        assert_eq!(out, ", from ٢٠٢٤-٠١-٣١ to ٢٠٢٤-٠٢-٠١");
+        assert_eq!(range(&Some("short".to_string()), &Some("x".to_string())), ", from short to x");
+        assert_eq!(range(&None, &Some("x".to_string())), "");
+    }
+
+    /// The name the page sends is percent-encoded UTF-8, so the escapes are read as bytes and the
+    /// whole buffer as UTF-8 at once; decoding byte by byte would turn an Arabic name into rubbish.
+    #[test]
+    fn percent_decoding_keeps_multibyte_names() {
+        assert_eq!(percent_decode("%D9%85%D9%84%D9%81%20%D8%B3%D8%A7%D8%AE%D8%B1.json"), "ملف ساخر.json");
+        assert_eq!(percent_decode("plain%20name.json"), "plain name.json");
+        assert_eq!(percent_decode("watch-history.json"), "watch-history.json");
+    }
+
+    /// A half-finished escape is left exactly as it came instead of becoming a replacement
+    /// character, so a name he picked is never printed with boxes in it.
+    #[test]
+    fn percent_decoding_leaves_a_broken_escape_alone() {
+        assert_eq!(percent_decode("watch%ZZhistory.json"), "watch%ZZhistory.json");
+        assert_eq!(percent_decode("bad%D9end.json"), "bad%D9end.json");
+        assert_eq!(percent_decode("ends-with%"), "ends-with%");
+    }
+
+    /// A ZIP entry's declared size can lie, so what is limited is the bytes actually written, added
+    /// up across the whole archive: two entries that each fit under the cap must not pass together.
+    #[test]
+    fn zip_cumulative_actual_bytes_are_limited() {
+        use std::io::Write;
+        let dir = tmp("zip-cap");
+        let zpath = dir.join("takeout.zip");
+        {
+            let f = std::fs::File::create(&zpath).unwrap();
+            let mut w = zip::ZipWriter::new(f);
+            let opts = zip::write::SimpleFileOptions::default();
+            for name in ["a/watch-history.json", "b/watch-history.json"] {
+                w.start_file(name, opts).unwrap();
+                w.write_all(&vec![b'x'; 80]).unwrap();
+            }
+            w.finish().unwrap();
+        }
+        let dest = dir.join("out");
+        std::fs::create_dir_all(&dest).unwrap();
+        assert!(extract_zip_capped(&zpath, &dest, 100).is_err(), "the cap has to count the whole archive, not one entry");
+        assert!(extract_zip_capped(&zpath, &dest, 1000).is_ok(), "a small archive still imports");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A failed import must not leave its unpacked files behind: the temp folder goes away on the
+    /// way out, whatever went wrong inside it.
+    #[test]
+    fn a_failed_import_leaves_no_temp_folder() {
+        let dir = tmp("temp-guard");
+        let work = dir.join("wrapped-import-test");
+        std::fs::create_dir_all(&work).unwrap();
+        std::fs::write(work.join("half.json"), b"{}").unwrap();
+        {
+            let _guard = TempDir(work.clone());
+            assert!(work.exists());
+        }
+        assert!(!work.exists(), "the temp folder survived the import");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A file named .zip that is not one is refused with a readable message, and the import leaves
+    /// nothing behind: no raw copy, no temp folder.
+    #[test]
+    fn a_zip_that_is_not_a_zip_is_refused() {
+        let dir = tmp("bad-zip");
+        let dbp = dir.join("wrapped.db");
+        let conn = crate::db::open(dbp.to_str().unwrap()).unwrap();
+        let up = dir.join("takeout.zip");
+        std::fs::write(&up, b"this is not a zip at all").unwrap();
+        let out = import_upload(&conn, "kind=youtube&name=takeout.zip", &up);
+        assert_eq!(out["ok"], serde_json::json!(false), "{}", out);
+        let msg = out["error"].as_str().unwrap_or_default();
+        assert!(msg.contains("ZIP"), "the message has to say what was wrong: {}", msg);
+        let n = std::fs::read_dir(dir.join("imports")).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(n, 0, "a failed import left a raw copy behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn failed_import_does_not_preserve_raw_upload() {
         let dir = tmp("raw-fail");

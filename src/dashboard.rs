@@ -9,7 +9,7 @@ use rusqlite::Connection;
 use serde_json::{json, Value};
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU16, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU16, AtomicU8, AtomicUsize, Ordering};
 
 use crate::recap::{self, Scope};
 
@@ -724,6 +724,40 @@ pub fn bind_extension_visible() -> Result<TcpListener, std::io::Error> {
     TcpListener::bind(("127.0.0.1", 0)).map_err(|e| last.unwrap_or(e))
 }
 
+/// How many connections may be open at once. Every connection gets its own thread, so without a
+/// cap a page that opens connections and never closes them could make the app run out of threads.
+const MAX_CONNECTIONS: usize = 64;
+
+static OPEN_CONNECTIONS: AtomicUsize = AtomicUsize::new(0);
+
+/// A claim on one connection slot. The slot is given back when this is dropped, so a connection
+/// that ends any way at all frees its place for the next one.
+struct ConnectionSlot<'a>(&'a AtomicUsize);
+
+/// Takes a slot if one is free. `None` means the server is already serving as many as it will.
+fn take_slot<'a>(open: &'a AtomicUsize, max: usize) -> Option<ConnectionSlot<'a>> {
+    let mut now = open.load(Ordering::Relaxed);
+    loop {
+        if now >= max {
+            return None;
+        }
+        match open.compare_exchange_weak(now, now + 1, Ordering::AcqRel, Ordering::Relaxed) {
+            Ok(_) => return Some(ConnectionSlot(open)),
+            Err(cur) => now = cur,
+        }
+    }
+}
+
+impl Drop for ConnectionSlot<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+fn busy_body() -> String {
+    json!({"ok": false, "error": "This page has too many connections open at once. Close a tab and try again."}).to_string()
+}
+
 /// Opens the database file and serves it on `port` (used by `wrapped dashboard`).
 /// The page a second copy shows instead of a dashboard: it names the process that owns the
 /// database and the file it owns, so nobody has to guess which of two windows is recording.
@@ -761,7 +795,12 @@ pub fn serve_notice(listener: TcpListener, html: String) -> Result<(), String> {
     use std::io::Read;
     for mut stream in listener.incoming().flatten() {
         let html = html.clone();
+        let Some(slot) = take_slot(&OPEN_CONNECTIONS, MAX_CONNECTIONS) else {
+            respond(&mut stream, "503 Service Unavailable", "application/json; charset=utf-8", &busy_body());
+            continue;
+        };
         std::thread::spawn(move || {
+            let _slot = slot;
             let mut buf = [0u8; 2048];
             let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
             let mut n = 0;
@@ -827,12 +866,19 @@ pub fn serve_listener(listener: TcpListener, db_path: &str) -> Result<(), String
         });
     }
     for mut stream in listener.incoming().flatten() {
+        let Some(slot) = take_slot(&OPEN_CONNECTIONS, MAX_CONNECTIONS) else {
+            respond(&mut stream, "503 Service Unavailable", "application/json; charset=utf-8", &busy_body());
+            continue;
+        };
         let p = db_path.to_string();
-        std::thread::spawn(move || match crate::db::open(&p) {
-            Ok(conn) => handle(&conn, stream),
-            Err(e) => {
-                let body = json!({"ok": false, "error": format!("cannot open database {}: {}", p, e)}).to_string();
-                respond(&mut stream, "500 Internal Server Error", "application/json; charset=utf-8", &body);
+        std::thread::spawn(move || {
+            let _slot = slot;
+            match crate::db::open(&p) {
+                Ok(conn) => handle(&conn, stream),
+                Err(e) => {
+                    let body = json!({"ok": false, "error": format!("cannot open database {}: {}", p, e)}).to_string();
+                    respond(&mut stream, "500 Internal Server Error", "application/json; charset=utf-8", &body);
+                }
             }
         });
     }
@@ -841,6 +887,22 @@ pub fn serve_listener(listener: TcpListener, db_path: &str) -> Result<(), String
 
 #[cfg(test)]
 mod tests {
+    /// Every connection gets a thread, so the number of them has to be capped: an unbounded server
+    /// is a way to make the app run out of threads from a page that never closes a connection.
+    #[test]
+    fn dashboard_connection_limit_is_enforced() {
+        let open = AtomicUsize::new(0);
+        let mut held = Vec::new();
+        for _ in 0..MAX_CONNECTIONS {
+            held.push(take_slot(&open, MAX_CONNECTIONS).expect("a slot under the cap has to be free"));
+        }
+        assert!(take_slot(&open, MAX_CONNECTIONS).is_none(), "the cap has to refuse the next connection");
+        assert_eq!(open.load(Ordering::Relaxed), MAX_CONNECTIONS);
+        drop(held.pop());
+        assert_eq!(open.load(Ordering::Relaxed), MAX_CONNECTIONS - 1, "a finished connection has to give its slot back");
+        assert!(take_slot(&open, MAX_CONNECTIONS).is_some(), "the freed slot has to be usable again");
+    }
+
     /// The status the page reads has to tell "no token" apart from "a token this account cannot
     /// read", or a broken token looks exactly like a deliberate choice to stay public.
     #[test]
