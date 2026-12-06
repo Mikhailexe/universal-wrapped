@@ -155,6 +155,69 @@ mod tests {
         assert_eq!(v["spotify_plays"][0]["source"], "live");
     }
 
+    /// Every table the app writes, as the schema creates them today. A literal on purpose: the
+    /// export has to cover this list, and it fails until the code agrees with it.
+    const APP_TABLES: &[&str] = &[
+        "samples",
+        "github_events",
+        "github_commits",
+        "github_repos",
+        "github_repo_languages",
+        "github_sync",
+        "youtube_watches",
+        "spotify_plays",
+        "other_media",
+        "web_visits",
+        "web_sites",
+        "web_icons",
+        "web_hidden",
+        "app_names",
+    ];
+
+    #[test]
+    fn export_holds_every_registered_table() {
+        let conn = seeded();
+        let v: Value = serde_json::from_str(&all_json(&conn).unwrap()).unwrap();
+        for t in APP_TABLES {
+            assert!(v.get(*t).map_or(false, |x| x.is_array()), "the export leaves out {}", t);
+        }
+        assert!(v.get("app_settings").is_none(), "the export must never carry the saved token");
+    }
+
+    #[test]
+    fn delete_all_removes_browser_history() {
+        let conn = seeded();
+        conn.execute(
+            "INSERT INTO web_visits (minute, host, url, title) VALUES (1000,'x.com','https://x.com/a?q=1','X')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO web_sites (host, name, color, created_at) VALUES ('x.com','X','#000','2026-12-01T00:00:00Z')",
+            [],
+        )
+        .unwrap();
+        conn.execute("INSERT INTO app_names (app, name, created_at) VALUES ('code.exe','VS Code','2026-12-01T00:00:00Z')", []).unwrap();
+        delete(&conn, "all", false).unwrap();
+        for t in ["web_visits", "web_sites", "web_icons", "app_names"] {
+            let n: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM {}", t), [], |r| r.get(0)).unwrap();
+            assert_eq!(n, 0, "delete all left rows in {}", t);
+        }
+    }
+
+    #[test]
+    fn delete_all_handles_application_settings() {
+        // The documented policy: "delete everything" takes the saved token with it, because the
+        // point of the button is to leave nothing about him in the file.
+        let conn = seeded();
+        conn.execute("INSERT INTO app_settings (key, value) VALUES ('github_token', x'0102')", []).unwrap();
+        conn.execute("INSERT INTO app_settings (key, value) VALUES ('ui.tab', x'0102')", []).unwrap();
+        let out = delete(&conn, "all", false).unwrap();
+        let n: i64 = conn.query_row("SELECT COUNT(*) FROM app_settings", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 0, "delete all left the saved settings behind");
+        assert_eq!(out["removed"]["app_settings"], 2);
+    }
+
     #[test]
     fn delete_removes_one_source_and_keeps_the_rest() {
         let conn = seeded();
