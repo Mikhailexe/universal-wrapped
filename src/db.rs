@@ -334,6 +334,19 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
         // (a search, an ad). Without it every stored row counted as a video.
         let had_kind = has_column(conn, "youtube_watches", "kind");
         add_column_if_missing(conn, "youtube_watches", "kind", "TEXT NOT NULL DEFAULT 'video'")?;
+        // Browsing history used to keep the full URL and the page title of every visit. Both are
+        // reduced once to the site, which is all the statistics use, and the app stops collecting
+        // them from here on. The marker is why this does not scan the table on every open.
+        let scrubbed: i64 = conn
+            .query_row("SELECT COUNT(*) FROM app_settings WHERE key = 'web_visits_scrubbed'", [], |r| r.get(0))
+            .unwrap_or(0);
+        if scrubbed == 0 {
+            crate::sites::scrub_history(conn);
+            let _ = conn.execute(
+                "INSERT OR REPLACE INTO app_settings (key, value) VALUES ('web_visits_scrubbed', x'31')",
+                [],
+            );
+        }
         if !had_kind {
             // Rows written before this column existed were all counted as videos, which is the bug
             // he hit: a 100k-row export showed up as 100k videos. Classify them once, here, so he

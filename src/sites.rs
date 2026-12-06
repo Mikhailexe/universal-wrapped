@@ -66,17 +66,61 @@ pub fn recent_url(conn: &Connection, now: i64, secs: i64) -> Option<(String, Str
     .ok()
 }
 
+/// What a visit is filed under: the site itself, never the page. The path, the query string and the
+/// page title are not needed to say where the time went, so they are not kept.
+///
+/// One exception, and it is deliberate: a YouTube Short is a separate kind in the stats, and the
+/// path is the only thing that says a Short is playing. The marker keeps `/shorts` and nothing else,
+/// so the video id and any query string are still dropped.
+fn stored_url(host: &str, url: &str) -> String {
+    let youtube = host == "youtube.com" || host == "m.youtube.com";
+    if youtube && (url.contains("/shorts/") || url.ends_with("/shorts")) {
+        return format!("https://{}/shorts", host);
+    }
+    format!("https://{}", host)
+}
+
 /// Records one report. Returns the host it was filed under, or None when the URL is not a website.
-pub fn record(conn: &Connection, url: &str, title: &str, ts: i64) -> Option<String> {
+pub fn record(conn: &Connection, url: &str, _title: &str, ts: i64) -> Option<String> {
     let host = host_of(url)?;
     let minute = ts - ts.rem_euclid(60);
     conn.execute(
-        "INSERT INTO web_visits (minute, host, url, title) VALUES (?1, ?2, ?3, ?4)
-         ON CONFLICT(minute, host) DO UPDATE SET url = excluded.url, title = excluded.title",
-        params![minute, host, clip(url, 500), clip(title, 200)],
+        "INSERT INTO web_visits (minute, host, url, title) VALUES (?1, ?2, ?3, '')
+         ON CONFLICT(minute, host) DO UPDATE SET url = excluded.url, title = ''",
+        params![minute, host, stored_url(&host, url)],
     )
     .ok()?;
     Some(host)
+}
+
+/// Reduces the browsing history collected before this rule existed to the same thing new rows keep:
+/// the site, and a `/shorts` marker where there was one. The minute and the host are untouched, so
+/// every site-minute total and every count stays exactly as it was. Returns how many rows changed.
+pub fn scrub_history(conn: &Connection) -> usize {
+    let rows: Vec<(i64, String, String, String)> = match conn.prepare(
+        "SELECT minute, host, COALESCE(url, ''), COALESCE(title, '') FROM web_visits",
+    ) {
+        Ok(mut st) => match st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))) {
+            Ok(rows) => rows.flatten().collect(),
+            Err(_) => return 0,
+        },
+        Err(_) => return 0,
+    };
+    let mut changed = 0;
+    for (minute, host, url, title) in rows {
+        let keep = stored_url(&host, &url);
+        if keep == url && title.is_empty() {
+            continue;
+        }
+        let ok = conn.execute(
+            "UPDATE web_visits SET url = ?1, title = '' WHERE minute = ?2 AND host = ?3",
+            params![keep, minute, host],
+        );
+        if ok.is_ok() {
+            changed += 1;
+        }
+    }
+    changed
 }
 
 fn valid_color(c: &str) -> bool {
@@ -450,10 +494,14 @@ pub fn json(conn: &Connection) -> Value {
         .ok()
         .filter(|(minute, _, _, _)| now - *minute < 120)
         .map(|(minute, host, url, title)| {
+            // Page titles are no longer kept, so the line falls back to the site itself rather than
+            // showing an empty space where a title used to be.
+            let shown = display_title(&host, &url, &title);
+            let shown = if shown.trim().is_empty() { host.clone() } else { shown };
             json!({
                 "host": host,
                 "url": url,
-                "title": display_title(&host, &url, &title),
+                "title": shown,
                 "minute": minute,
                 "age_s": now - minute,
             })
@@ -541,6 +589,112 @@ mod tests {
         assert_eq!(sniff(b"\x89PNG\r\n\x1a\n0000"), Some("image/png"));
         assert_eq!(sniff(b"  <svg xmlns=\"http://www.w3.org/2000/svg\"></svg>"), Some("image/svg+xml"));
         assert_eq!(sniff(b"<!doctype html><html>not found</html>"), None);
+    }
+
+    fn db() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::init(&c).unwrap();
+        c
+    }
+
+    #[test]
+    fn record_stores_host_without_full_url() {
+        let c = db();
+        record(&c, "https://github.com/mikhail/universal-wrapped/pulls?q=is%3Aopen#files", "A page", 1_000_000).unwrap();
+        let (url, title): (String, String) =
+            c.query_row("SELECT url, title FROM web_visits", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(url, "https://github.com", "the path and the query string are not kept");
+        assert_eq!(title, "", "the page title is not kept");
+    }
+
+    #[test]
+    fn record_does_not_store_page_title() {
+        let c = db();
+        record(&c, "https://example.com/one", "First title", 1_000_000).unwrap();
+        record(&c, "https://example.com/two", "Second title", 1_000_060).unwrap();
+        let titles: Vec<String> = c
+            .prepare("SELECT title FROM web_visits ORDER BY minute")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(titles, vec![String::new(), String::new()]);
+    }
+
+    #[test]
+    fn a_shorts_marker_is_kept_without_the_video_id() {
+        // The Shorts tab is its own kind, and the path is the only thing that says so. The video id
+        // and the query string still go.
+        let c = db();
+        record(&c, "https://www.youtube.com/shorts/dQw4w9WgXcQ?feature=share", "clip", 1_000_000).unwrap();
+        record(&c, "https://youtube.com/shorts/abc", "clip", 1_000_060).unwrap();
+        let urls: Vec<String> = c
+            .prepare("SELECT url FROM web_visits ORDER BY minute")
+            .unwrap()
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(urls, vec!["https://youtube.com/shorts".to_string(), "https://youtube.com/shorts".to_string()]);
+    }
+
+    #[test]
+    fn existing_browser_history_is_scrubbed() {
+        let c = db();
+        c.execute(
+            "INSERT INTO web_visits (minute, host, url, title) VALUES (1000,'x.com','https://x.com/a?q=1','A secret page')",
+            [],
+        )
+        .unwrap();
+        c.execute(
+            "INSERT INTO web_visits (minute, host, url, title) VALUES (1060,'youtube.com','https://youtube.com/shorts/abc?t=3','clip')",
+            [],
+        )
+        .unwrap();
+        let changed = scrub_history(&c);
+        assert_eq!(changed, 2);
+        let rows: Vec<(String, String, String)> = c
+            .prepare("SELECT host, url, title FROM web_visits ORDER BY minute")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(|r| r.unwrap())
+            .collect();
+        assert_eq!(
+            rows,
+            vec![
+                ("x.com".to_string(), "https://x.com".to_string(), String::new()),
+                ("youtube.com".to_string(), "https://youtube.com/shorts".to_string(), String::new()),
+            ]
+        );
+        // Running it again changes nothing and says so.
+        assert_eq!(scrub_history(&c), 0);
+    }
+
+    #[test]
+    fn scrubbing_preserves_visit_counts() {
+        let c = db();
+        for (minute, host, url, title) in [
+            (1000, "x.com", "https://x.com/a?q=1", "one"),
+            (1060, "x.com", "https://x.com/b", "two"),
+            (1120, "github.com", "https://github.com/mikhail?tab=repos", "three"),
+        ] {
+            c.execute(
+                "INSERT INTO web_visits (minute, host, url, title) VALUES (?1, ?2, ?3, ?4)",
+                params![minute, host, url, title],
+            )
+            .unwrap();
+        }
+        let counts = |c: &Connection| -> Vec<(String, i64)> {
+            let mut st = c.prepare("SELECT host, COUNT(*) FROM web_visits GROUP BY host ORDER BY host").unwrap();
+            let v: Vec<(String, i64)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(|r| r.unwrap()).collect();
+            v
+        };
+        let before = counts(&c);
+        scrub_history(&c);
+        assert_eq!(counts(&c), before, "the site-minute totals have to survive the scrub");
+        assert_eq!(before, vec![("github.com".to_string(), 1), ("x.com".to_string(), 2)]);
     }
 
     #[test]

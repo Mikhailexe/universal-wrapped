@@ -215,7 +215,9 @@ In the desktop app, Stats > "Add data" opens the Data page: pick your Spotify ex
 
 ## Websites the extension reports
 
-The extension in `extension/` sends the address and title of the browser tab you have in front to the local server, so a site can be counted like an app. Page contents are never read. Data page > Websites lists what it has seen and lets you name, colour, track or remove a site.
+The extension in `extension/` sends the address of the browser tab you have in front to the local server, so a site can be counted like an app. Page contents are never read. Data page > Websites lists what it has seen and lets you name, colour, track or remove a site.
+
+What is kept is the site, not the page: the host (`github.com`), the minute it was in front, and nothing else. The path, the query string and the page title are dropped before the row is written, because the statistics only ever use the site. One exception, and it is on purpose: a YouTube Short is counted as its own kind, so a Short keeps a `/shorts` marker and nothing more (no video id, no query string). Rows collected by older versions are reduced to the same thing once, on the first start after updating, without touching the minute or the host, so every site-minute total and every count stays exactly as it was.
 
 Each tracked site shows its own icon. The app asks that site for `/favicon.ico` (https first, then http) and, if that fails, reads the `<link rel="icon">` address from the site's own page. It never uses a third-party icon service, so the list of sites you follow is not sent anywhere. Fetching an icon means the app contacts that domain once; the bytes are then stored in the app database (`web_icons` table) and served from the local server, so opening the dashboard does not contact the site again. When a site has no icon or could not be reached, its coloured letter tile stays, and a backfill pass retries at start and every 6 hours (20 sites per pass). `POST /api/sites/icon` with `{"host":"example.com"}` fetches one immediately.
 
