@@ -34,6 +34,21 @@ function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: 
   const ref = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg>(null);
+  /* A big export is not instant, and a button that only says "importing" gives no way to tell a
+     slow file from a stuck one. The server reports which step it is on and how many rows are in. */
+  const [prog, setProg] = useState<{ active: boolean; phase: string; done: number; total: number } | null>(null);
+  useEffect(() => {
+    if (!busy) { setProg(null); return; }
+    let alive = true;
+    const tick = () =>
+      fetch("/api/import-progress")
+        .then((r) => r.json())
+        .then((d) => { if (alive) setProg(d); })
+        .catch(() => {});
+    tick();
+    const h = setInterval(tick, 700);
+    return () => { alive = false; clearInterval(h); };
+  }, [busy]);
   const pick = async (f: File | undefined) => {
     if (!f) return;
     setBusy(true);
@@ -52,6 +67,11 @@ function FileCard({ title, hint, accept, kind, onDone }: { title: string; hint: 
       <button className="p-btn" disabled={busy} onClick={() => ref.current?.click()}>
         {busy ? t("data.importingLong") : t("data.chooseFile")}
       </button>
+      {busy && prog?.active ? (
+        <p className="p-note">
+          {prog.total > 0 ? tf("data.importRows", { done: fmtN(prog.done), total: fmtN(prog.total) }) : t("data.importReading")}
+        </p>
+      ) : null}
       <Note m={msg} />
     </section>
   );
@@ -328,6 +348,21 @@ export default function DataView({ go }: { go: (v: "stats" | "dashboard" | "wrap
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<Msg>(null);
+  /* A big export is not instant, and a button that only says "importing" gives no way to tell a
+     slow file from a stuck one. The server reports which step it is on and how many rows are in. */
+  const [prog, setProg] = useState<{ active: boolean; phase: string; done: number; total: number } | null>(null);
+  useEffect(() => {
+    if (!busy) { setProg(null); return; }
+    let alive = true;
+    const tick = () =>
+      fetch("/api/import-progress")
+        .then((r) => r.json())
+        .then((d) => { if (alive) setProg(d); })
+        .catch(() => {});
+    tick();
+    const h = setInterval(tick, 700);
+    return () => { alive = false; clearInterval(h); };
+  }, [busy]);
   const [scope, setScope] = useState("all");
   const [confirm, setConfirm] = useState("");
   const [importsToo, setImportsToo] = useState(true);

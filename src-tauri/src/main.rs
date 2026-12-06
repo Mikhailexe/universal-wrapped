@@ -23,21 +23,36 @@ fn show_main(app: &AppHandle) {
 }
 
 fn main() {
-    // Only one copy: a second double-click just brings the first window back. If some other
-    // program holds the wake port, that is not another copy, so keep running instead of
-    // exiting without a window.
+    let mut guard: Option<wrapped::instance::Guard> = None;
+    let minimized = std::env::args().any(|a| a == "--minimized");
+
+    let db_path = wrapped::db::resolve_path_desktop();
+
+    // One copy per database, decided by the database itself rather than by a port. The guard is
+    // held for the life of the process; a copy that does not own the database never opens it.
+    let owner: Option<u32> = match wrapped::instance::acquire(&db_path) {
+        Ok(g) => {
+            guard = Some(g);
+            None
+        }
+        Err(wrapped::instance::Busy::Running(pid)) => Some(pid),
+        Err(wrapped::instance::Busy::Unreadable) => None,
+    };
+
+    // A launch knock is only believed when the copy that owns the window answers as one of ours.
+    // A port held by another program, or by an older build that never answers, used to look like a
+    // running copy: the new launch raised that window and exited without a word, which is how a
+    // person ends up looking at an old version while a second tracker fights for the database.
     let wake = match TcpListener::bind(("127.0.0.1", wrapped::wake::PORT)) {
         Ok(l) => Some(l),
         Err(_) => {
-            if wrapped::wake::knock() {
+            if owner.is_none() && wrapped::wake::knock() {
                 return;
             }
             None
         }
     };
-    let minimized = std::env::args().any(|a| a == "--minimized");
-
-    let db_path = wrapped::db::resolve_path_desktop();
+    let notice = owner.map(|pid| (pid, db_path.clone()));
 
     // Dashboard server. The browser extension finds this app by probing 127.0.0.1:8787-8800, so the
     // app takes the first free port in that range and the OS picks one only when all of them are
@@ -45,8 +60,11 @@ fn main() {
     // bind that succeeds is ours, and one that fails moves on to the next port. A failure is kept
     // for the tray tooltip, because a Windows app has no console to print it to.
     let mut note = String::new();
-    if let Err(e) = wrapped::db::open(&db_path) {
-        note = format!("database: {}", e);
+    let notice_html = notice.as_ref().map(|(pid, dbp)| wrapped::dashboard::notice_page(*pid, dbp));
+    if notice.is_none() {
+        if let Err(e) = wrapped::db::open(&db_path) {
+            note = format!("database: {}", e);
+        }
     }
     let mut listener = None;
     for _ in 0..5 {
@@ -63,21 +81,33 @@ fn main() {
     }
     let port = listener.as_ref().and_then(|l| l.local_addr().ok()).map(|a| a.port());
     if let Some(l) = listener.take() {
+        if let Some(html) = notice_html {
+            // This copy does not own the database: it shows who does, and records nothing.
+            std::thread::spawn(move || {
+                if let Err(e) = wrapped::dashboard::serve_notice(l, html) {
+                    eprintln!("{}", e);
+                }
+            });
+        } else {
+            let p = db_path.clone();
+            std::thread::spawn(move || {
+                if let Err(e) = wrapped::dashboard::serve_listener(l, &p) {
+                    eprintln!("{}", e);
+                }
+            });
+        }
+    }
+
+    // Tracker: window samples + Spotify songs, every 5 s, no console output. Only the copy that
+    // owns the database runs one.
+    if notice.is_none() {
         let p = db_path.clone();
         std::thread::spawn(move || {
-            if let Err(e) = wrapped::dashboard::serve_listener(l, &p) {
+            if let Err(e) = wrapped::tracker::run(&p, 5, true, true) {
                 eprintln!("{}", e);
             }
         });
     }
-
-    // Tracker: window samples + Spotify songs, every 5 s, no console output.
-    let p = db_path.clone();
-    std::thread::spawn(move || {
-        if let Err(e) = wrapped::tracker::run(&p, 5, true, true) {
-            eprintln!("{}", e);
-        }
-    });
 
     // Wait until the server accepts connections (max 5 s) before opening the window.
     if let Some(port) = port {
@@ -202,6 +232,7 @@ fn main() {
         })
         .run(tauri::generate_context!())
         .expect("error while running the desktop app");
+    drop(guard);
 }
 
 /// Windows tooltips stop being readable after about 127 characters.

@@ -219,6 +219,8 @@ const EN = {
   "stat.outsideBody": "Your {src} data covers {first} to {last}. This period falls outside that range, which is not the same as no activity.",
   "data.chooseFile": "Choose file",
   "data.importingLong": "Importing, big files take a minute",
+  "data.importReading": "reading the file…",
+  "data.importRows": "writing {done} of {total} rows",
   "data.awLede": "Its own history of the window in front, including the time before this app was installed. Where both recorded a minute, the tracker here wins.",
   "data.awLocal": "Local app",
   "data.awAnswering": "answering",
@@ -323,6 +325,7 @@ const EN = {
   "tracker.noData": "no data for {n} min",
   "tracker.lastWrite": "last write {n} min ago",
   "tracker.music": "music: {err}",
+  "tracker.busy": "database in use by another program",
 };
 
 const AR: Record<keyof typeof EN, string> = {
@@ -530,6 +533,8 @@ const AR: Record<keyof typeof EN, string> = {
   "stat.outsideBody": "بيانات {src} عندك من {first} لـ{last}. الفترة دي بره المدى ده، وده مش معناه إن مفيش نشاط.",
   "data.chooseFile": "اختار ملف",
   "data.importingLong": "بيتحمّل، الملفات الكبيرة بتاخد دقيقة",
+  "data.importReading": "بيقرا الملف…",
+  "data.importRows": "بيكتب {done} من {total} صف",
   "data.awLede": "تاريخ لوحده للنافذة اللي قدامك، وكمان الوقت اللي قبل ما التطبيق ده يتثبّت. لو الاتنين سجّلوا نفس الدقيقة، التراكر بتاعنا هو اللي بيتحسب.",
   "data.awLocal": "التطبيق المحلي",
   "data.awAnswering": "شغّال",
@@ -634,6 +639,7 @@ const AR: Record<keyof typeof EN, string> = {
   "tracker.noData": "مفيش بيانات من {n} دقيقة",
   "tracker.lastWrite": "آخر تسجيل من {n} دقيقة",
   "tracker.music": "الموسيقى: {err}",
+  "tracker.busy": "قاعدة البيانات مشغولة ببرنامج تاني",
 };
 
 export type Key = keyof typeof EN;

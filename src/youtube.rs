@@ -12,6 +12,10 @@ use std::path::Path;
 
 use crate::util;
 
+/// Rows per write transaction. Small enough that another writer waits milliseconds, large enough
+/// that 11k rows is a few dozen transactions rather than 11k.
+const BATCH_ROWS: usize = 200;
+
 pub struct ImportStats {
     pub files: usize,
     pub rows_seen: usize,
@@ -38,6 +42,7 @@ pub struct ImportStats {
 }
 
 /// One parsed watch entry.
+#[derive(Clone)]
 struct Watch {
     video_id: String,
     watched_at: String, // RFC3339 UTC
@@ -125,8 +130,13 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| path.to_string());
-    // One transaction per import: fast, and a crash leaves nothing half-written.
-    let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+    // Two phases on purpose. The whole file is read and parsed first with no transaction open, so
+    // the write lock is never held while parsing; then it is written in short batches. One
+    // transaction around the whole thing (what this used to do) held the lock for the entire parse,
+    // and the tracker's write behind it was refused with "database is locked".
+    let _run = crate::progress::Running::start("reading");
+    crate::progress::phase("reading");
+    let mut parsed: Vec<Entry> = Vec::new();
     for f in &files {
         let text = std::fs::read_to_string(f)
             .map_err(|e| format!("cannot read {}: {}", f.display(), e))?;
@@ -148,31 +158,126 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
             stats.bad_example = example;
         }
         stats.files += 1;
-        for w in watches {
-            stats.rows_seen += 1;
-            match w {
-                Entry::NotAWatch => stats.not_watch += 1,
-                Entry::Filtered => stats.filtered += 1,
-                Entry::Ok(w) => record_watch(conn, &mut stats, w)?,
-                Entry::Unlinked(w) => {
-                    // Counted as a watch, and also named on its own, because a thousand of them in
-                    // one export is worth knowing about and is not a failure.
-                    stats.unlinked += 1;
-                    record_watch(conn, &mut stats, w)?;
-                }
-                Entry::Bad => stats.skipped_bad += 1,
-            }
-        }
+        stats.rows_seen += watches.len();
+        parsed.extend(watches);
     }
     if stats.rows_seen == 0 {
-        let _ = tx.rollback();
         return Err(format!(
             "Nothing in {} could be read as a YouTube history. It looked like {} to me. A Takeout watch history is either watch-history.json or watch-history.html inside \"YouTube and YouTube Music/history\".",
             stats.source, if stats.format.is_empty() { "something else".to_string() } else { stats.format.clone() }
         ));
     }
-    tx.commit().map_err(|e| e.to_string())?;
+    // Write phase: one short transaction per batch, so the longest a writer can be shut out is the
+    // time it takes to store a couple of hundred rows.
+    crate::progress::phase("writing");
+    crate::progress::rows(0, parsed.len());
+    let mut done = 0usize;
+    for chunk in parsed.chunks(BATCH_ROWS) {
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        for w in chunk {
+            match w {
+                Entry::NotAWatch => stats.not_watch += 1,
+                Entry::Filtered => stats.filtered += 1,
+                Entry::Ok(w) => record_watch(conn, &mut stats, w.clone())?,
+                Entry::Unlinked(w) => {
+                    // Counted as a watch, and also named on its own, because a thousand of them in
+                    // one export is worth knowing about and is not a failure.
+                    stats.unlinked += 1;
+                    record_watch(conn, &mut stats, w.clone())?;
+                }
+                Entry::Bad => stats.skipped_bad += 1,
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        done += chunk.len();
+        crate::progress::rows(done, parsed.len());
+    }
     Ok(stats)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// His export is HTML, so the same guarantee is proven on the HTML path: the right number of
+    /// rows in, nothing duplicated on a second run, on a disposable file. The markup is Takeout's
+    /// own shape ("Watched a video" cell, then the title link, the channel link and the date),
+    /// including one search and one ad so the classification is exercised too.
+    #[test]
+    fn an_html_history_imports_once_and_a_second_run_only_dedupes() {
+        let dir = std::env::temp_dir().join(format!("wrapped-import-html-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("html.db");
+        let _ = std::fs::remove_file(&db);
+        let dbp = db.to_string_lossy().to_string();
+        let conn = crate::db::open_with_busy(&dbp, std::time::Duration::from_millis(50)).unwrap();
+        let file = dir.join("watch-history.html");
+        let mut html = String::from("<html><body>");
+        for i in 0..500 {
+            html.push_str(&format!(
+                r#"<div class="outer-cell"><div class="content-cell">Watched a video<br><a href="https://www.youtube.com/watch?v=h{}">Video {}</a><br><a href="https://www.youtube.com/channel/c{}">Chan {}</a><br>Dec 1, 2026, 6:04:15 PM EET</div></div>"#,
+                i, i, i, i
+            ));
+        }
+        // A search is not a watch, and an ad is not a video he chose.
+        html.push_str(r#"<div class="outer-cell"><div class="content-cell">Searched for <a href="https://www.youtube.com/watch?v=zzz">something</a><br>Dec 1, 2026, 7:00:00 PM EET</div></div>"#);
+        html.push_str(r#"<div class="outer-cell"><div class="content-cell">Watched a video<br><a href="https://www.youtube.com/watch?v=ad1">An ad</a><br><div class="mdl-typography--caption">From Google Ads</div><br>Dec 1, 2026, 8:00:00 PM EET</div></div>"#);
+        html.push_str("</body></html>");
+        std::fs::write(&file, html).unwrap();
+        let path = file.to_string_lossy().to_string();
+
+        let first = import_path(&conn, &path).expect("the file must import");
+        assert_eq!(first.rows_seen, 502);
+        assert_eq!(first.inserted, 500, "exactly the watches, once each: {:?}", (first.not_watch, first.filtered, first.skipped_bad));
+        assert_eq!(first.not_watch, 1, "a search is activity, not a watch");
+        assert_eq!(first.filtered, 1, "an ad is not a video he chose");
+        let second = import_path(&conn, &path).expect("a second import must work");
+        assert_eq!(second.inserted, 0, "a second run must not duplicate anything");
+        assert_eq!(second.present, 500);
+        let stored: i64 = conn.query_row("SELECT COUNT(*) FROM youtube_watches", [], |r| r.get(0)).unwrap();
+        assert_eq!(stored, 500);
+        let _ = std::fs::remove_file(&db);
+    }
+
+    /// The bug that started this: the import must not shut the tracker out of the database. A
+    /// writer running beside a 4,000-row import loses nothing.
+    #[test]
+    fn a_writer_gets_in_between_the_import_batches() {
+        let dir = std::env::temp_dir().join(format!("wrapped-import-batch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("import.db");
+        let _ = std::fs::remove_file(&db);
+        let dbp = db.to_string_lossy().to_string();
+        let file = dir.join("watch-history.json");
+        let mut rows = String::from("[");
+        for i in 0..4000 {
+            if i > 0 {
+                rows.push(',');
+            }
+            rows.push_str(&format!(
+                r#"{{"header":"YouTube","title":"Watched a video","titleUrl":"https://www.youtube.com/watch?v=v{}","time":"2026-01-01T10:00:00.000Z","subtitles":[{{"name":"Chan","url":"https://www.youtube.com/channel/c{}"}}]}}"#,
+                i, i
+            ));
+        }
+        rows.push(']');
+        std::fs::write(&file, rows).unwrap();
+
+        let importer = crate::db::open_with_busy(&dbp, std::time::Duration::from_millis(50)).unwrap();
+        let writer = crate::db::open_with_busy(&dbp, std::time::Duration::from_millis(50)).unwrap();
+        let path = file.to_string_lossy().to_string();
+        let h = std::thread::spawn(move || import_path(&importer, &path).map(|s| s.inserted));
+
+        let mut landed = 0;
+        for i in 0..400 {
+            if crate::db::with_busy_retry(20, || crate::db::insert_sample(&writer, 1_700_000_000 + i, "chrome.exe", "a video")).is_ok() {
+                landed += 1;
+            }
+        }
+        let inserted = h.join().unwrap().expect("the import must read its own file");
+        assert_eq!(inserted, 4000);
+        assert_eq!(landed, 400, "the tracker must not be refused while the import runs");
+        let _ = std::fs::remove_file(&db);
+    }
 }
 
 pub struct YtSummary {

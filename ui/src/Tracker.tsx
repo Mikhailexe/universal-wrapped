@@ -7,6 +7,9 @@ type Status = {
   last_write_s_ago: number | null;
   db_error: string;
   reason?: string;
+  /** Seconds since a write last had to wait for another writer. Not an error. */
+  db_busy_s_ago?: number | null;
+  pending_samples?: number;
   music_error: string;
   line: string;
 };
@@ -39,6 +42,11 @@ export default function TrackerPill() {
   } else if (s.db_error) {
     text = s.reason ? tf("tracker.problemReason", { reason: s.reason }) : t("tracker.problem");
     tone = "bad";
+  } else if (s.db_busy_s_ago != null) {
+    /* Something else is holding the database: a second copy, or an import. The tracker is waiting,
+       not broken, and this clears itself on the first write that goes through. */
+    text = t("tracker.busy");
+    tone = "warn";
   } else if (s.idle) {
     text = t("tracker.idle");
     tone = "warn";
@@ -49,7 +57,7 @@ export default function TrackerPill() {
     text = tf("tracker.lastWrite", { n: Math.round(ago / 60) });
     tone = "warn";
   }
-  const detail = [s.line, s.db_error, s.music_error ? tf("tracker.music", { err: s.music_error }) : ""].filter(Boolean).join(" · ");
+  const detail = [s.line, s.db_error, s.db_busy_s_ago != null ? `waiting ${s.db_busy_s_ago}s for the database` : "", s.music_error ? tf("tracker.music", { err: s.music_error }) : ""].filter(Boolean).join(" · ");
   return (
     <div className={`t-pill ${tone}`} title={detail}>
       <i />

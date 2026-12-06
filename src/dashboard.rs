@@ -186,6 +186,12 @@ pub fn route(conn: &Connection, method: &str, target: &str) -> (&'static str, &'
     match path {
         "/" => ("200 OK", "text/html; charset=utf-8", PAGE.to_string()),
         "/api/info" => ("200 OK", "application/json; charset=utf-8", db_info(conn).to_string()),
+        // What a long import is doing, polled by the page while it runs.
+        "/api/import-progress" => (
+            "200 OK",
+            "application/json; charset=utf-8",
+            crate::progress::json().to_string(),
+        ),
         "/api/fonts/arabic.css" => ("200 OK", "text/css; charset=utf-8", ARABIC_CSS.to_string()),
         "/api/ui-theme" => ("200 OK", "application/json; charset=utf-8", json!({"theme": ui_theme().unwrap_or("unknown")}).to_string()),
         "/api/settings" => (
@@ -710,6 +716,69 @@ pub fn bind_extension_visible() -> Result<TcpListener, std::io::Error> {
 }
 
 /// Opens the database file and serves it on `port` (used by `wrapped dashboard`).
+/// The page a second copy shows instead of a dashboard: it names the process that owns the
+/// database and the file it owns, so nobody has to guess which of two windows is recording.
+pub fn notice_page(pid: u32, db_path: &str) -> String {
+    let esc = |v: &str| {
+        v.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+            .replace('"', "&quot;")
+    };
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
+<title>Universal Wrapped is already running</title>\
+<style>body{{margin:0;display:grid;place-items:center;min-height:100vh;\
+background:#14161a;color:#e8e6e1;font:16px/1.5 system-ui,Segoe UI,sans-serif}}\
+main{{max-width:34rem;padding:2.5rem}}h1{{font-size:1.35rem;margin:0 0 .75rem}}\
+code{{background:#22262c;padding:.15rem .35rem;border-radius:.25rem;font-size:.9em;\
+word-break:break-all}}p{{margin:.6rem 0;color:#b9b4ab}}\
+b{{color:#e8e6e1;font-weight:600}}</style></head><body><main>\
+<h1>Universal Wrapped is already running</h1>\
+<p>This window is <b>not</b> recording anything. Another copy of the app, \
+<b>process {pid}</b>, is already using the database:</p>\
+<p><code>{db}</code></p>\
+<p>Quit that copy from its tray icon (right-click, Quit), then start this one again. \
+If it is not on screen, look for Universal Wrapped in Task Manager and end it there.</p>\
+</main></body></html>",
+        pid = pid,
+        db = esc(db_path)
+    )
+}
+
+/// Serves only the notice page, for a copy that does not own the database. Never opens the
+/// database: opening it is what two copies fight over.
+pub fn serve_notice(listener: TcpListener, html: String) -> Result<(), String> {
+    use std::io::Read;
+    for mut stream in listener.incoming().flatten() {
+        let html = html.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 2048];
+            let _ = stream.set_read_timeout(Some(std::time::Duration::from_millis(500)));
+            let mut n = 0;
+            while n < buf.len() {
+                match stream.read(&mut buf[n..]) {
+                    Ok(0) => break,
+                    Ok(k) => {
+                        n += k;
+                        if buf[..n].windows(4).any(|w| w == b"\r\n\r\n") {
+                            break;
+                        }
+                    }
+                    Err(_) => break,
+                }
+            }
+            let head = String::from_utf8_lossy(&buf[..n]).to_string();
+            if head.starts_with("GET ") {
+                respond(&mut stream, "200 OK", "text/html; charset=utf-8", &html);
+            } else {
+                respond(&mut stream, "405 Method Not Allowed", "text/plain; charset=utf-8", "GET only");
+            }
+        });
+    }
+    Ok(())
+}
+
 pub fn serve_path(db_path: &str, port: u16) -> Result<(), String> {
     // Fail early if the file cannot be opened, with a message a person can act on.
     crate::db::open(db_path).map_err(|e| format!("cannot open database {}: {}", db_path, e))?;
@@ -943,6 +1012,17 @@ mod tests {
         let v = db_info(&mem());
         assert_eq!(v["app"], "universal-wrapped");
         assert!(v.get("port").and_then(|p| p.as_u64()).is_some(), "{}", v);
+    }
+
+    /// The page has to say which process owns the database, and it must not be talked into
+    /// printing markup from the path.
+    #[test]
+    fn the_notice_page_names_the_owner_and_escapes_what_it_prints() {
+        let page = notice_page(4242, "/home/me/<script>alert(1)</script>/wrapped.db");
+        assert!(page.contains("process 4242"), "the page must name the owning process");
+        assert!(page.contains("wrapped.db"));
+        assert!(!page.contains("<script>"), "a path must never become markup: {}", page);
+        assert!(page.contains("&lt;script&gt;"));
     }
 
     #[test]

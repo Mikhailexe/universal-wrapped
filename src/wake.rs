@@ -18,19 +18,36 @@ pub const PORT: u16 = EXT_PORT_FIRST - 1;
 /// What a second launch sends. Anything else is not a launch.
 pub const KNOCK: &[u8] = b"UW-WAKE\n";
 
+/// What a copy that heard a launch knock answers. A knock is only believed when this comes back:
+/// a port held by another program, or by an older build that never learned to answer, must not be
+/// mistaken for the copy that is already recording, because the new launch would then hand the
+/// window to it and exit without saying anything.
+pub const OK: &[u8] = b"UW-OK\n";
+
 /// True when what a client sent is a launch knock, and not some other connection.
 pub fn is_knock(bytes: &[u8]) -> bool {
     bytes.starts_with(KNOCK)
 }
 
-/// Knocks on a copy that is already running. True when one answered.
+/// Knocks on a copy that is already running. True only when a copy answered as one.
 pub fn knock() -> bool {
-    let addr = SocketAddr::from(([127, 0, 0, 1], PORT));
+    knock_at(PORT)
+}
+
+/// The same knock on a given port, so it can be tested without taking the real one.
+pub fn knock_at(port: u16) -> bool {
+    let addr = SocketAddr::from(([127, 0, 0, 1], port));
     match TcpStream::connect_timeout(&addr, Duration::from_millis(300)) {
         Ok(mut s) => {
-            let _ = s.write_all(KNOCK);
-            let _ = s.flush();
-            true
+            let _ = s.set_read_timeout(Some(Duration::from_millis(400)));
+            if s.write_all(KNOCK).is_err() || s.flush().is_err() {
+                return false;
+            }
+            let mut buf = [0u8; 16];
+            match s.read(&mut buf) {
+                Ok(n) => buf[..n].starts_with(OK),
+                Err(_) => false,
+            }
         }
         Err(_) => false,
     }
@@ -45,6 +62,9 @@ pub fn serve<F: Fn() + Send + 'static>(listener: TcpListener, on_knock: F) {
         let mut buf = [0u8; 16];
         let n = c.read(&mut buf).unwrap_or(0);
         if is_knock(&buf[..n]) {
+            // Answer first, then raise the window: the knock is only believed when this comes back.
+            let _ = c.write_all(OK);
+            let _ = c.flush();
             on_knock();
         }
     }
@@ -90,6 +110,22 @@ mod tests {
         let _ = c.flush();
         settle();
         assert_eq!(hits.load(Ordering::SeqCst), 0, "a probe was treated as a second launch");
+    }
+
+    /// A port that accepts and says nothing is not our copy. Believing it is what made a launch
+    /// hand the window to something else and disappear.
+    #[test]
+    fn a_port_that_does_not_answer_as_us_is_not_a_running_copy() {
+        let l = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for s in l.incoming().flatten() {
+                std::thread::sleep(Duration::from_millis(600));
+                drop(s);
+            }
+        });
+        assert!(!knock_at(port), "a silent listener must not be taken for a running copy");
+        assert!(!knock_at(port + 1), "nothing listening must not be taken for one either");
     }
 
     #[test]

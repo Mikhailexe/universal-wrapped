@@ -64,10 +64,46 @@ pub fn stray_databases(canonical: &str) -> Vec<String> {
     out
 }
 
-pub fn open(path: &str) -> rusqlite::Result<Connection> {
+/// How long a write waits for another writer before SQLite answers "busy". The tracker uses a
+/// short one: a sample can be written on the next tick instead of stalling the loop.
+pub const TRACKER_BUSY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// True when SQLite refused a write only because another connection or another program holds the
+/// file. Temporary by nature: the same write goes through once that lock is gone, so it must never
+/// be reported to a person as a broken database.
+pub fn is_busy(e: &rusqlite::Error) -> bool {
+    matches!(
+        e.sqlite_error_code(),
+        Some(rusqlite::ErrorCode::DatabaseBusy) | Some(rusqlite::ErrorCode::DatabaseLocked)
+    )
+}
+
+/// Runs one write, trying again while the answer is "busy". Used where losing the write would lose
+/// a fact: a window sample, a video row. A real error is returned at once.
+pub fn with_busy_retry<T>(tries: u32, mut f: impl FnMut() -> rusqlite::Result<T>) -> rusqlite::Result<T> {
     let mut attempt = 0u32;
     loop {
-        match open_once(path) {
+        match f() {
+            Ok(v) => return Ok(v),
+            Err(e) => {
+                attempt += 1;
+                if !is_busy(&e) || attempt >= tries.max(1) {
+                    return Err(e);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25 * u64::from(attempt.min(8))));
+            }
+        }
+    }
+}
+
+pub fn open(path: &str) -> rusqlite::Result<Connection> {
+    open_with_busy(path, std::time::Duration::from_secs(30))
+}
+
+pub fn open_with_busy(path: &str, busy: std::time::Duration) -> rusqlite::Result<Connection> {
+    let mut attempt = 0u32;
+    loop {
+        match open_once(path, busy) {
             Ok(conn) => return Ok(conn),
             Err(e) => {
                 // Two threads opening the same file at the same moment collide on the WAL switch,
@@ -88,10 +124,10 @@ pub fn open(path: &str) -> rusqlite::Result<Connection> {
     }
 }
 
-fn open_once(path: &str) -> rusqlite::Result<Connection> {
+fn open_once(path: &str, busy: std::time::Duration) -> rusqlite::Result<Connection> {
     let conn = Connection::open(path)?;
     // The tracker and the dashboard can use the same file from two threads.
-    conn.busy_timeout(std::time::Duration::from_secs(30))?;
+    conn.busy_timeout(busy)?;
     // WAL: readers do not block the writer and the other way round; one import transaction
     // no longer freezes the dashboard or makes the tracker's writes fail.
     let _: String = conn.query_row("PRAGMA journal_mode=WAL", [], |r| r.get(0))?;
@@ -156,6 +192,9 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             PRIMARY KEY (video_id, watched_at)
         );
         CREATE INDEX IF NOT EXISTS idx_youtube_watches_week ON youtube_watches(week);
+        -- The import removes the live row a watch replaces, once per row; without this the delete
+        -- scans the whole table for every one of them.
+        CREATE INDEX IF NOT EXISTS idx_youtube_watches_at ON youtube_watches(watched_at);
         CREATE TABLE IF NOT EXISTS spotify_plays (
             ended_at TEXT NOT NULL,     -- RFC3339 UTC
             artist TEXT NOT NULL,
@@ -270,6 +309,31 @@ mod tests {
     /// The desktop app opens this file from several threads at once, and two openings that start
     /// together used to collide on the WAL switch: SQLite answers "database is locked" without
     /// waiting out the busy timeout, which on Windows turned a request into a 500. All must open.
+    /// "Busy" is not "broken". The tracker has to tell them apart, so this is tested against a real
+    /// locked file rather than a made-up error.
+    #[test]
+    fn a_locked_file_reports_busy_and_a_real_failure_does_not() {
+        let dir = std::env::temp_dir().join(format!("wrapped-busy-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("busy.db");
+        let _ = std::fs::remove_file(&path);
+        let p = path.to_string_lossy().to_string();
+        let holder = open_with_busy(&p, std::time::Duration::from_millis(50)).unwrap();
+        let other = open_with_busy(&p, std::time::Duration::from_millis(50)).unwrap();
+        holder.execute_batch("BEGIN IMMEDIATE").unwrap();
+        holder.execute("INSERT INTO samples (ts, app, title) VALUES (1, 'a', 'b')", []).unwrap();
+        let e = insert_sample(&other, 2, "a", "b").unwrap_err();
+        assert!(is_busy(&e), "a write behind an open write transaction is busy, got {:?}", e);
+        assert!(is_busy(&with_busy_retry(2, || insert_sample(&other, 3, "a", "b")).unwrap_err()));
+        holder.execute_batch("COMMIT").unwrap();
+        // Once the lock is gone the same write goes through: busy really was temporary.
+        with_busy_retry(3, || insert_sample(&other, 4, "a", "b")).expect("the write must go through once the lock is gone");
+        // A failure that is not a lock is not called busy.
+        let e = other.execute("INSERT INTO samples (ts) VALUES (5)", []).unwrap_err();
+        assert!(!is_busy(&e), "a constraint failure is a real one, not a busy one: {:?}", e);
+        let _ = std::fs::remove_file(&path);
+    }
+
     #[test]
     fn many_threads_can_open_a_fresh_file_at_once() {
         let dir = std::env::temp_dir().join(format!("wrapped-open-race-{}", std::process::id()));
