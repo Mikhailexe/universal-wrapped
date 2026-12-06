@@ -192,16 +192,16 @@ fn main() {
             }
             // One recorder per database. The desktop app and this command share the file, and two
             // writers behind one SQLite file is what produces "database is locked".
-            let _owner = match crate::instance::acquire(&db_path) {
+            let _owner = match wrapped::instance::acquire(&db_path) {
                 Ok(g) => Some(g),
-                Err(crate::instance::Busy::Running(pid)) => {
+                Err(wrapped::instance::Busy::Running(pid)) => {
                     eprintln!(
                         "Another copy of Universal Wrapped (process {}) is already recording into {}.\nQuit it first, then start this one.",
                         pid, db_path
                     );
                     std::process::exit(3);
                 }
-                Err(crate::instance::Busy::Unreadable) => None,
+                Err(wrapped::instance::Busy::Unreadable) => None,
             };
             println!("Tracking every {}s into {}. Press Ctrl+C to stop.", interval, db_path);
             if !no_music {
