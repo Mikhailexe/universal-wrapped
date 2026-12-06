@@ -127,7 +127,9 @@ mod tests {
 
     #[test]
     fn the_lock_sits_next_to_the_database() {
+        // Asked in parts rather than as one string: Windows writes the separators its own way.
         let p = lock_path("/home/someone/.local/share/UniversalWrapped/wrapped.db");
-        assert_eq!(p.to_string_lossy(), "/home/someone/.local/share/UniversalWrapped/wrapped.db.lock");
+        assert_eq!(p.file_name().unwrap().to_string_lossy(), "wrapped.db.lock");
+        assert_eq!(p.parent().unwrap(), Path::new("/home/someone/.local/share/UniversalWrapped"));
     }
 }
