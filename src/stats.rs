@@ -369,7 +369,15 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
     let mut by_weekday = vec![0i64; 7];
     let mut active: HashSet<NaiveDate> = HashSet::new();
     let mut uniq: HashSet<&str> = HashSet::new();
+    // Which track names sit on each release, so a single can be told from an album below.
+    let mut album_tracks: HashMap<(String, String), HashSet<String>> = HashMap::new();
     for e in &evs {
+        if let (Some(track), Some((_, album, artist))) = (e.items.first(), e.items.get(2)) {
+            album_tracks
+                .entry((album.clone(), artist.clone()))
+                .or_default()
+                .insert(track.1.clone());
+        }
         for (ti, name, sub) in &e.items {
             let a = maps[*ti].entry((name.clone(), sub.clone())).or_default();
             a.count += 1;
@@ -381,6 +389,19 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
             by_weekday[l.weekday().num_days_from_monday() as usize] += e.w;
             active.insert(l.date_naive());
         }
+    }
+    // A single is not an album. The streaming export carries an album name and never a release
+    // type, so the signal is his own rule: the release holds one track, and the release is named
+    // after that track. A release with more than one track he played stays an album, whatever the
+    // names are, and a name that differs from the track's is an album with no further test. Known
+    // limit: a title track on a real album that he only ever played once reads as a single, because
+    // nothing in an offline export says how many tracks the release has.
+    if matches!(src, Source::Spotify) {
+        maps[2].retain(|(album, artist), _| {
+            !album_tracks
+                .get(&(album.clone(), artist.clone()))
+                .map_or(false, |tracks| tracks.len() == 1 && tracks.contains(album))
+        });
     }
     let distinct: Vec<usize> = maps.iter().map(|m| m.len()).collect();
     let peak = if total_w > 0 { by_hour.iter().enumerate().max_by_key(|(_, v)| **v).map(|(h, _)| h as i64) } else { None };
@@ -783,5 +804,39 @@ mod tests {
         assert_eq!(v["kpis"][0]["value"], 70_000);
         let days: HashSet<NaiveDate> = [(2026, 1, 1), (2026, 1, 2), (2026, 1, 4)].iter().map(|(y, m, d)| NaiveDate::from_ymd_opt(*y, *m, *d).unwrap()).collect();
         assert_eq!(longest_streak(&days), 2);
+    }
+
+    /// A single is not an album: a release with one track, named after that track, stays out of the
+    /// albums tab. A release he played two tracks from is an album, even if one track shares its
+    /// name with it.
+    #[test]
+    fn a_single_is_not_an_album() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::init(&c).unwrap();
+        let rows = [
+            ("2026-12-01T20:00:00Z", "Artist A", "Moscow", "Moscow", 200000i64),
+            ("2026-12-01T20:05:00Z", "Artist B", "One", "Real Album", 200000),
+            ("2026-12-01T20:10:00Z", "Artist B", "Two", "Real Album", 200000),
+        ];
+        for (at, a, t, al, ms) in rows {
+            c.execute(
+                "INSERT INTO spotify_plays (ended_at, artist, track, album, ms_played, week, source)
+                 VALUES (?1, ?2, ?3, ?4, ?5, '2026-W49', 'export')",
+                params![at, a, t, al, ms],
+            )
+            .unwrap();
+        }
+        let v = stats_json(&c, "spotify", "all").unwrap();
+        let tabs = v["tabs"].as_array().unwrap();
+        let albums: Vec<String> = tabs[2]["rows"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["name"].as_str().unwrap_or("").to_string())
+            .collect();
+        assert_eq!(albums, vec!["Real Album".to_string()], "the single must not be listed as an album");
+        // The songs number still counts every track he played.
+        let tracks = tabs[0]["rows"].as_array().unwrap().len();
+        assert_eq!(tracks, 3);
     }
 }
