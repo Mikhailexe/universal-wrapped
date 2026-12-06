@@ -361,7 +361,11 @@ pub fn run(db_path: &str, interval: u64, music: bool, quiet: bool) -> Result<(),
         let mut media_playing = false;
         let mut music_write: Option<nowplaying::Write> = None;
         if music {
-            match nowplaying::read_media() {
+            // The site the extension last saw in front, if it reported in the last couple of
+            // minutes. A browser's media session carries the page title, and not every YouTube page
+            // says "YouTube" in it; the extension reports the URL itself.
+            let front_host = crate::sites::recent_host(&conn, ts, 150);
+            match nowplaying::read_media_with(front_host.as_deref()) {
                 Ok(snap) => {
                     set_err(&MUSIC_ERR, "");
                     media_playing = snap.as_ref().map_or(false, |s| s.playing);

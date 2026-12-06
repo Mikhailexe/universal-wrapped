@@ -160,15 +160,19 @@ pub fn store(conn: &Connection, w: &Write) -> rusqlite::Result<()> {
                 params![old, w.play.track],
             )?;
         }
+        // A YouTube Music session is a song, not a video: the YouTube page shows it in its songs
+        // section and the video counts leave it out.
+        let kind = if is_youtube_music_title(&w.play.track) { "song" } else { "video" };
         conn.execute(
-            "INSERT OR REPLACE INTO youtube_watches (video_id, watched_at, title, channel, week, source)
-             VALUES (?1, ?2, ?3, ?4, ?5, 'live')",
+            "INSERT OR REPLACE INTO youtube_watches (video_id, watched_at, title, channel, week, source, kind)
+             VALUES (?1, ?2, ?3, ?4, ?5, 'live', ?6)",
             params![
                 live_video_id(&w.play.artist, &w.play.track),
                 w.play.ended_at,
                 w.play.track,
                 w.play.artist,
-                util::iso_week(&w.play.ended_at)
+                util::iso_week(&w.play.ended_at),
+                kind
             ],
         )?;
         return Ok(());
@@ -213,6 +217,13 @@ pub fn store(conn: &Connection, w: &Write) -> rusqlite::Result<()> {
 /// front meant a video stopped counting the moment he switched tabs or left the room, which is not
 /// what "watching" means.
 pub fn session_source(id: &str, title: &str) -> Option<&'static str> {
+    session_source_with(id, title, None)
+}
+
+/// The same decision, with one more piece of evidence: the site the browser extension last saw in
+/// front. A browser reports the page title, and plenty of YouTube pages do not end in "- YouTube",
+/// so the title alone sent real videos to "other". The extension's report is the site's own URL.
+pub fn session_source_with(id: &str, title: &str, front_host: Option<&str>) -> Option<&'static str> {
     let id = id.to_lowercase();
     if id.contains("spotify") {
         return Some("spotify");
@@ -220,10 +231,26 @@ pub fn session_source(id: &str, title: &str) -> Option<&'static str> {
     if title.trim().is_empty() {
         return None;
     }
+    // An ad playing inside a video reports the advertiser's own title. Storing it would count an
+    // advertisement as something he chose to watch, which is how ads reached his Watching page.
+    if is_ad_title(title) {
+        return None;
+    }
     // A browser puts the page title on its session, and a YouTube page's title ends in "- YouTube".
     // That is the site's own name, carried by the session itself: it works with the tab behind
     // another window, and it does not need the window to be in front.
     if is_youtube_title(title) {
+        return Some("youtube");
+    }
+    // A browser session whose page title says nothing, while the extension reports that the tab in
+    // front is YouTube: the site itself is the signal, and it needs no foreground window.
+    if is_browser(&id)
+        && front_host.map_or(false, |h| {
+            h.eq_ignore_ascii_case("youtube.com")
+                || h.eq_ignore_ascii_case("music.youtube.com")
+                || h.eq_ignore_ascii_case("m.youtube.com")
+        })
+    {
         return Some("youtube");
     }
     // Everything else that reports a session — another site in a browser, or a player of its own
@@ -235,15 +262,38 @@ pub fn session_source(id: &str, title: &str) -> Option<&'static str> {
 /// music service's own "YouTube Music" wording.
 pub fn is_youtube_title(title: &str) -> bool {
     let t = title.to_lowercase();
-    t.contains("- youtube")
-        || t.contains("\u{2013} youtube")
-        || t.contains("\u{2014} youtube")
-        || t.contains("youtube music")
+    // Any mention of the site's name, not only the "- YouTube" suffix: a page title that carries it
+    // anywhere (a tab that adds the channel name, the Arabic word) is still YouTube.
+    t.contains("youtube") || t.contains("يوتيوب")
+}
+
+/// A song on YouTube Music. It is kept, and it is not a video: the YouTube page shows it in its own
+/// songs section instead of counting it among the videos.
+pub fn is_youtube_music_title(title: &str) -> bool {
+    let t = title.to_lowercase();
+    t.contains("youtube music") || t.contains("يوتيوب ميوزيك")
+}
+
+/// Titles an advertisement plays under, in the two languages his machine reports.
+fn is_ad_title(title: &str) -> bool {
+    let t = title.to_lowercase();
+    ["advertisement", "ads by google", "sponsored", "إعلان"].iter().any(|m| t.contains(m))
+}
+
+/// A browser, as opposed to a media player of its own.
+fn is_browser(id: &str) -> bool {
+    ["chrome", "msedge", "firefox", "brave", "opera", "vivaldi", "arc"].iter().any(|b| id.contains(b))
 }
 
 /// Reads the media session that is playing, if there is one. Windows only.
 #[cfg(windows)]
 pub fn read_media() -> Result<Option<Snapshot>, String> {
+    read_media_with(None)
+}
+
+/// Reads the playing session, with the site the extension last saw in front as extra evidence.
+#[cfg(windows)]
+pub fn read_media_with(front_host: Option<&str>) -> Result<Option<Snapshot>, String> {
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager as Mgr,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
@@ -258,7 +308,7 @@ pub fn read_media() -> Result<Option<Snapshot>, String> {
         let title = props.Title().map(|t| t.to_string()).unwrap_or_default();
         let artist = props.Artist().map(|t| t.to_string()).unwrap_or_default();
         let album = props.AlbumTitle().map(|t| t.to_string()).unwrap_or_default();
-        let Some(source) = session_source(&id, &title) else { continue };
+        let Some(source) = session_source_with(&id, &title, front_host) else { continue };
         let playing = s
             .GetPlaybackInfo()
             .and_then(|i| i.PlaybackStatus())
@@ -290,6 +340,11 @@ pub fn read_media() -> Result<Option<Snapshot>, String> {
 
 #[cfg(not(windows))]
 pub fn read_media() -> Result<Option<Snapshot>, String> {
+    Ok(None)
+}
+
+#[cfg(not(windows))]
+pub fn read_media_with(_front_host: Option<&str>) -> Result<Option<Snapshot>, String> {
     Ok(None)
 }
 

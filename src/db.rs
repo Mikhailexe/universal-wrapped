@@ -189,6 +189,7 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
             title TEXT NOT NULL,
             channel TEXT NOT NULL,
             week TEXT NOT NULL,         -- ISO week
+            kind TEXT NOT NULL DEFAULT 'video', -- 'video', 'song', 'ad' or 'activity'
             PRIMARY KEY (video_id, watched_at)
         );
         CREATE INDEX IF NOT EXISTS idx_youtube_watches_week ON youtube_watches(week);
@@ -272,12 +273,28 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
         add_column_if_missing(conn, "spotify_plays", "source", "TEXT NOT NULL DEFAULT 'export'")?;
         // 'live' = recorded from the media session, 'export' = Takeout.
         add_column_if_missing(conn, "youtube_watches", "source", "TEXT NOT NULL DEFAULT 'export'")?;
+        // What a stored row is: a video, a YouTube Music song, or something that was never a watch
+        // (a search, an ad). Without it every stored row counted as a video.
+        let had_kind = has_column(conn, "youtube_watches", "kind");
+        add_column_if_missing(conn, "youtube_watches", "kind", "TEXT NOT NULL DEFAULT 'video'")?;
+        if !had_kind {
+            // Rows written before this column existed were all counted as videos, which is the bug
+            // he hit: a 100k-row export showed up as 100k videos. Classify them once, here, so he
+            // does not have to re-import anything and nothing is deleted.
+            let _ = crate::youtube::reclassify(conn);
+        }
     }
     Ok(())
 }
 
 /// Serializes the schema work in `init` inside this process.
 static SCHEMA_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Is that column already on that table?
+fn has_column(conn: &Connection, table: &str, column: &str) -> bool {
+    let sql = format!("SELECT COUNT(*) FROM pragma_table_info('{}') WHERE name=?1", table);
+    conn.query_row(&sql, [column], |r| r.get::<_, i64>(0)).map(|n| n > 0).unwrap_or(false)
+}
 
 /// Adds a column only when it is not there yet, and treats "duplicate column name" as success:
 /// another process may have added it between the check and the ALTER, which is not a failure.

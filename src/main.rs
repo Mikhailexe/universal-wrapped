@@ -96,6 +96,10 @@ enum YoutubeCmd {
         #[arg(long, default_value_t = 10)]
         limit: usize,
     },
+    /// Re-classify the rows already in the database: searches and ads stop counting as videos,
+    /// YouTube Music plays move to the songs, and YouTube rows the tracker filed under other media
+    /// move back. Nothing is deleted, and the file is backed up first.
+    Reclassify,
 }
 
 #[derive(Subcommand)]
@@ -150,6 +154,7 @@ fn main() {
         Cmd::Track { .. }
             | Cmd::Github(GithubCmd::Sync { .. })
             | Cmd::Youtube(YoutubeCmd::Import { .. })
+            | Cmd::Youtube(YoutubeCmd::Reclassify)
             | Cmd::Spotify(SpotifyCmd::Import { .. })
     );
     if !writer && !std::path::Path::new(&db_path).exists() {
@@ -376,11 +381,44 @@ fn main() {
                 std::process::exit(1);
             }
         },
+        Cmd::Youtube(YoutubeCmd::Reclassify) => {
+            // A backup first. VACUUM INTO writes a complete copy even though the live database runs
+            // in WAL mode, where the main file on its own can be missing the newest writes.
+            let stamp = Local::now().format("%Y%m%d-%H%M%S");
+            let backup = format!("{}.bak-{}", db_path, stamp);
+            match conn.execute("VACUUM INTO ?1", [&backup]) {
+                Ok(_) => println!("Backed up to {}", backup),
+                Err(e) => {
+                    eprintln!("Could not back up {}: {}. Nothing was changed.", db_path, e);
+                    std::process::exit(1);
+                }
+            }
+            match youtube::reclassify(&conn) {
+                Ok(r) => {
+                    println!("Looked at {} stored rows.", r.scanned);
+                    println!(
+                        "  {} videos, {} songs, {} ads, {} searches and other activity",
+                        r.videos, r.songs, r.ads, r.activity
+                    );
+                    if r.moved_from_other > 0 {
+                        println!("  {} YouTube plays moved out of other media", r.moved_from_other);
+                    }
+                    println!("Nothing was deleted. The backup is {}", backup);
+                }
+                Err(e) => {
+                    eprintln!("Could not re-classify: {}", e);
+                    std::process::exit(1);
+                }
+            }
+        }
         Cmd::Youtube(YoutubeCmd::Import { path }) => match youtube::import_path(&conn, &path) {
             Ok(s) => {
                 println!("Read {} as {} ({} file(s)).", s.source, s.format, s.files);
-                println!("  {} rows read: {} new, {} already here, {} unreadable, {} ads/YouTube Music left out, {} searches and other activity left out",
+                println!("  {} rows read: {} new, {} already here, {} unreadable, {} ads left out, {} searches and other activity left out",
                     s.rows_seen, s.inserted, s.present, s.skipped_bad, s.filtered, s.not_watch);
+                if s.songs > 0 {
+                    println!("  {} of the new rows are YouTube Music songs, counted with the songs", s.songs);
+                }
                 if s.unlinked > 0 {
                     println!("  {} of the videos have no link left (removed since) and were kept", s.unlinked);
                 }

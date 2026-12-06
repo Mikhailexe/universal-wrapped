@@ -38,6 +38,10 @@ pub struct Recap {
     pub yt_top_channels: Vec<(String, i64)>,
     /// (title, channel) in the period, newest first: the videos themselves, not just the count
     pub yt_recent: Vec<(String, String)>,
+    /// YouTube Music plays in this period: songs, shown on their own.
+    pub yt_songs: i64,
+    /// (title, plays), most played first.
+    pub yt_top_songs: Vec<(String, i64)>,
     pub sp_plays: i64,
     pub sp_ms: i64,
     /// (artist, ms) in the period
@@ -162,10 +166,17 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
         .query_map(params![limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
 
-    let yt_videos = one("SELECT COUNT(*) FROM youtube_watches WHERE watched_at >= ?1 AND watched_at < ?2")?;
+    // Videos only. A search or an ad that an older build stored as a watch is marked by the
+    // classifier and stays out of the count; a YouTube Music song is a song, not a video.
+    let yt_videos = one(
+        "SELECT COUNT(*) FROM youtube_watches WHERE kind = 'video' AND watched_at >= ?1 AND watched_at < ?2",
+    )?;
+    let yt_songs = one(
+        "SELECT COUNT(*) FROM youtube_watches WHERE kind = 'song' AND watched_at >= ?1 AND watched_at < ?2",
+    )?;
     let mut stmt = conn.prepare(
         "SELECT channel, COUNT(*) FROM youtube_watches
-         WHERE watched_at >= ?1 AND watched_at < ?2 AND channel <> ''
+         WHERE watched_at >= ?1 AND watched_at < ?2 AND channel <> '' AND kind = 'video'
          GROUP BY channel ORDER BY 2 DESC, 1 LIMIT ?3",
     )?;
     let yt_top_channels: Vec<(String, i64)> = stmt
@@ -175,11 +186,19 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
     // a log; the Stats page has the longer list.
     let mut stmt = conn.prepare(
         "SELECT title, channel FROM youtube_watches
-         WHERE watched_at >= ?1 AND watched_at < ?2 AND title <> ''
+         WHERE watched_at >= ?1 AND watched_at < ?2 AND title <> '' AND kind = 'video'
          ORDER BY watched_at DESC LIMIT 8",
     )?;
     let yt_recent: Vec<(String, String)> = stmt
         .query_map(params![from_s, to_s], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut stmt = conn.prepare(
+        "SELECT title, COUNT(*) FROM youtube_watches
+         WHERE watched_at >= ?1 AND watched_at < ?2 AND kind = 'song' AND title <> ''
+         GROUP BY title ORDER BY 2 DESC, 1 LIMIT ?3",
+    )?;
+    let yt_top_songs: Vec<(String, i64)> = stmt
+        .query_map(params![from_s, to_s, limit as i64], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<Result<_, _>>()?;
     let min_ms = crate::spotify::MIN_MS;
     let (sp_plays, sp_ms): (i64, i64) = conn.query_row(
@@ -224,6 +243,8 @@ pub fn recap(conn: &Connection, scope: Scope, max_gap: i64, limit: usize) -> rus
         yt_videos,
         yt_top_channels,
         yt_recent,
+        yt_songs,
+        yt_top_songs,
         sp_plays,
         sp_ms,
         sp_top_artists,

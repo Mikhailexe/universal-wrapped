@@ -96,6 +96,9 @@ pub fn recap_json(conn: &Connection, scope: Scope, limit: usize) -> Result<Value
             "videos": r.yt_videos,
             "top_channels": pairs(&r.yt_top_channels),
             "recent": r.yt_recent.iter().map(|(t, c)| json!({"title": t, "channel": c})).collect::<Vec<_>>(),
+            // YouTube Music: songs, kept apart from the videos he watched.
+            "songs": r.yt_songs,
+            "top_songs": pairs(&r.yt_top_songs),
         },
     }))
 }

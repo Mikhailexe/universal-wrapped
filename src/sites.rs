@@ -47,6 +47,19 @@ fn display_title(host: &str, url: &str, title: &str) -> String {
     clip(t, 200)
 }
 
+/// The site the extension last reported, if it reported within `secs`. This is how the app knows a
+/// browser media session is on YouTube even when the page title does not say so: the extension
+/// reports the tab that is in front, and its URL is the site itself.
+pub fn recent_host(conn: &Connection, now: i64, secs: i64) -> Option<String> {
+    let since = (now - secs) / 60;
+    conn.query_row(
+        "SELECT host FROM web_visits WHERE minute >= ?1 ORDER BY minute DESC LIMIT 1",
+        params![since],
+        |r| r.get::<_, String>(0),
+    )
+    .ok()
+}
+
 /// Records one report. Returns the host it was filed under, or None when the URL is not a website.
 pub fn record(conn: &Connection, url: &str, title: &str, ts: i64) -> Option<String> {
     let host = host_of(url)?;
