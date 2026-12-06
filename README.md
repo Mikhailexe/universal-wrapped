@@ -230,7 +230,7 @@ Each tracked site shows its own icon. The app asks that site for `/favicon.ico` 
 ## Known limits and data rules
 
 - Imports run in one transaction each and the database uses WAL, so a failed import leaves nothing half-written and the tracker keeps writing during an import.
-- The original Spotify/YouTube file you pick is copied to an `imports` folder next to `wrapped.db`, so it can be re-imported if parsing improves.
+- The original Spotify/YouTube file you pick is copied to an `imports` folder next to `wrapped.db`, so it can be re-imported if parsing improves. The copy is made only after the import has worked: a file that failed to parse leaves nothing behind, so the folder holds only files that were actually read. Each copy carries the second and the nanosecond it was made, and a counter if that name is somehow taken, so two imports in the same second cannot replace each other. Copies do not expire on their own: they stay until you delete them, and "delete everything" on the Data page removes the whole folder along with the rows.
 - Spotify: a play recorded by the tracker and then found in an export (same song, end times within 2 minutes) is counted once; the export row wins. A song on repeat (same track back to back) is stored as two listens when the player reports a playback position and it jumps back to the start; players that report no position give one long listen instead.
 - YouTube live capture: see "YouTube videos going forward" above for what is and is not recorded.
 - YouTube: ads and YouTube Music entries are left out. Titles are read in any language; HTML dates need an English month name ("Dec 4, 2026, 3:04:15 PM EET"), other languages are reported as unreadable. A zone name that is not recognised is read as this PC's time.

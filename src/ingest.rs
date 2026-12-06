@@ -123,24 +123,65 @@ pub fn import_upload(conn: &Connection, target: &str, upload: &Path) -> Value {
         }
         let _ = fs::remove_file(upload);
     }
-    if kind != "db" {
-        keep_raw_copy(conn, &kind, &ext, &file);
+    let mut result = run_import(conn, &kind, &ext, &file, &work);
+    // Only an import that worked keeps a copy of the file it read. A failed one leaves nothing
+    // behind, so the imports folder only ever holds files that were actually read, and a disk that
+    // is full of a broken export does not fill up with copies of it.
+    if kind != "db" && result["ok"] == serde_json::json!(true) {
+        match keep_raw_copy(conn, &kind, &ext, &file) {
+            Ok(path) => {
+                if let Some(o) = result.as_object_mut() {
+                    o.insert("raw_copy".to_string(), serde_json::json!(path));
+                }
+            }
+            Err(e) => {
+                // The import itself worked, so this is a note for the card, not a failure.
+                if let Some(o) = result.as_object_mut() {
+                    o.insert("raw_copy_error".to_string(), serde_json::json!(e));
+                }
+            }
+        }
     }
-    let result = run_import(conn, &kind, &ext, &file, &work);
     let _ = fs::remove_dir_all(&work);
     result
 }
 
-/// Keeps the original export next to the database (imports/ folder), so it can be re-imported
-/// if the parsing improves. Best effort: a failure here never stops the import.
-fn keep_raw_copy(conn: &Connection, kind: &str, ext: &str, file: &Path) {
-    let Some(dbp) = conn.path().filter(|p| !p.is_empty()) else { return };
-    let Some(dir) = Path::new(dbp).parent().map(|d| d.join("imports")) else { return };
-    if fs::create_dir_all(&dir).is_err() {
-        return;
+/// Keeps the original export next to the database (imports/ folder), so it can be re-imported if
+/// the parsing improves. Returns the path it wrote.
+///
+/// The name carries the second and the nanosecond, and a counter if that is somehow taken, because
+/// two uploads in the same second used to land on the same name and one silently replaced the other.
+/// The bytes go to a temporary name in the same folder first and are renamed into place, so a copy
+/// that fails halfway never leaves a truncated file that looks like a real export.
+fn keep_raw_copy(conn: &Connection, kind: &str, ext: &str, file: &Path) -> Result<String, String> {
+    let dbp = conn.path().filter(|p| !p.is_empty()).ok_or("the database has no file to sit next to")?;
+    let dir = Path::new(dbp).parent().ok_or("the database has no folder")?.join("imports");
+    fs::create_dir_all(&dir).map_err(|e| format!("cannot make the imports folder: {}", e))?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    let suffix = if ext.is_empty() { "bin" } else { ext };
+    let mut n = 0u32;
+    let dest = loop {
+        let name = if n == 0 {
+            format!("{}-{}-{}.{}", kind, now.as_secs(), now.subsec_nanos(), suffix)
+        } else {
+            format!("{}-{}-{}-{}.{}", kind, now.as_secs(), now.subsec_nanos(), n, suffix)
+        };
+        let candidate = dir.join(name);
+        if !candidate.exists() {
+            break candidate;
+        }
+        n += 1;
+        if n > 1000 {
+            return Err("cannot find a free name in the imports folder".to_string());
+        }
+    };
+    let tmp = dest.with_extension(format!("{}.part", suffix));
+    fs::copy(file, &tmp).map_err(|e| format!("cannot copy the file into imports: {}", e))?;
+    if let Err(e) = fs::rename(&tmp, &dest) {
+        let _ = fs::remove_file(&tmp);
+        return Err(format!("cannot keep a copy of the file: {}", e));
     }
-    let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let _ = fs::copy(file, dir.join(format!("{}-{}.{}", kind, ts, if ext.is_empty() { "bin" } else { ext })));
+    Ok(dest.to_string_lossy().to_string())
 }
 
 fn run_import(conn: &Connection, kind: &str, ext: &str, file: &Path, work: &Path) -> Value {
@@ -411,6 +452,36 @@ mod tests {
     /// tracker and the imports fill are not all of it: the websites, the names he gave them and the
     /// GitHub sync marker are part of the record, and a merge that drops them makes a synced
     /// database read as never synced.
+    #[test]
+    fn failed_import_does_not_preserve_raw_upload() {
+        let dir = tmp("raw-fail");
+        std::fs::create_dir_all(&dir).unwrap();
+        let dbp = dir.join("wrapped.db");
+        let conn = crate::db::open(dbp.to_str().unwrap()).unwrap();
+        let up = dir.join("broken.json");
+        std::fs::write(&up, b"this is not a Takeout file").unwrap();
+        let out = import_upload(&conn, "kind=youtube&name=broken.json", &up);
+        assert_eq!(out["ok"], serde_json::json!(false), "{}", out);
+        let n = std::fs::read_dir(dir.join("imports")).map(|d| d.count()).unwrap_or(0);
+        assert_eq!(n, 0, "a failed import left a raw copy behind");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn raw_copy_filenames_do_not_collide() {
+        let dir = tmp("raw-names");
+        std::fs::create_dir_all(&dir).unwrap();
+        let dbp = dir.join("wrapped.db");
+        let conn = crate::db::open(dbp.to_str().unwrap()).unwrap();
+        let src = dir.join("export.json");
+        std::fs::write(&src, b"{}").unwrap();
+        let a = keep_raw_copy(&conn, "spotify", "json", &src).unwrap();
+        let b = keep_raw_copy(&conn, "spotify", "json", &src).unwrap();
+        assert_ne!(a, b, "two uploads in the same second must not replace each other");
+        assert!(Path::new(&a).exists() && Path::new(&b).exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn merge_db_rejects_corrupt_database() {
         let a = tmp("corrupt-target");
