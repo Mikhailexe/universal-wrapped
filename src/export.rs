@@ -156,19 +156,6 @@ mod tests {
     }
 
     #[test]
-    fn export_holds_every_table() {
-        let conn = seeded();
-        let s = all_json(&conn).unwrap();
-        let v: Value = serde_json::from_str(&s).unwrap();
-        for t in TABLES {
-            assert!(v.get(*t).map_or(false, |x| x.is_array()), "missing {}", t);
-        }
-        assert_eq!(v["samples"].as_array().unwrap().len(), 1);
-        assert_eq!(v["samples"][0]["app"], "Code.exe");
-        assert_eq!(v["spotify_plays"][0]["source"], "live");
-    }
-
-    #[test]
     fn export_holds_every_registered_table() {
         let conn = seeded();
         let v: Value = serde_json::from_str(&all_json(&conn).unwrap()).unwrap();
@@ -177,6 +164,9 @@ mod tests {
         }
         assert!(v.get("app_settings").is_none(), "the export must never carry the saved token");
         assert!(v["not_included"].as_str().unwrap_or("").contains("app_settings"));
+        assert_eq!(v["samples"].as_array().unwrap().len(), 1);
+        assert_eq!(v["samples"][0]["app"], "Code.exe");
+        assert_eq!(v["spotify_plays"][0]["source"], "live");
     }
 
     #[test]
