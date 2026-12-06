@@ -305,22 +305,6 @@ pub fn host_is_local(h: &str) -> bool {
 
 const MAX_UPLOAD: u64 = 2_000_000_000;
 
-fn respond_download(s: &mut TcpStream, status: &str, ctype: &str, body: &str, filename: &str) {
-    let resp = format!(
-        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\
-Content-Disposition: attachment; filename=\"{}\"\r\n\
-Content-Security-Policy: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n\
-Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n{}",
-        status,
-        ctype,
-        body.len(),
-        filename,
-        CSP,
-        body
-    );
-    let _ = s.write_all(resp.as_bytes());
-}
-
 fn respond_bytes(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8], cache: &str) {
     let head = format!(
         "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: {}\r\n\

@@ -540,7 +540,9 @@ mod tests {
         fresh.execute_batch(schema).unwrap();
         record(&fresh, "https://www.youtube.com/watch?v=dQw4w9WgXcQ", "Never Gonna Give You Up - YouTube", now).unwrap();
         let v = json(&fresh);
-        assert_eq!(v["now"]["title"], "Never Gonna Give You Up", "{}", v);
+        // The page title is no longer stored, so the line shows the site. A row collected before
+        // that rule still shows its title: `display_title` is tested on its own below.
+        assert_eq!(v["now"]["title"], "youtube.com", "{}", v);
         assert_eq!(v["now"]["host"], "youtube.com");
         let age = v["now"]["age_s"].as_i64().unwrap();
         assert!((0..120).contains(&age), "fresh report reported as {}s old", age);
@@ -695,6 +697,18 @@ mod tests {
         scrub_history(&c);
         assert_eq!(counts(&c), before, "the site-minute totals have to survive the scrub");
         assert_eq!(before, vec![("github.com".to_string(), 1), ("x.com".to_string(), 2)]);
+    }
+
+    #[test]
+    fn a_legacy_title_still_loses_the_site_name() {
+        // Rows collected before titles stopped being stored keep theirs, and the YouTube suffix is
+        // still dropped so the line is about the video.
+        assert_eq!(
+            display_title("youtube.com", "https://youtube.com/watch?v=x", "Never Gonna Give You Up - YouTube"),
+            "Never Gonna Give You Up"
+        );
+        assert_eq!(display_title("github.com", "https://github.com/x", "Repo"), "Repo");
+        assert_eq!(display_title("youtube.com", "https://youtube.com/watch?v=x", ""), "");
     }
 
     #[test]

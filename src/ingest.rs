@@ -413,8 +413,10 @@ mod tests {
 
         let out = merge_other(&target, b.to_str().unwrap());
         assert_eq!(out["ok"], serde_json::json!(true), "{}", out);
-        let settings: i64 = target.query_row("SELECT COUNT(*) FROM app_settings", [], |r| r.get(0)).unwrap();
-        assert_eq!(settings, 0, "the token from another file must not be merged in");
+        let token: i64 = target
+            .query_row("SELECT COUNT(*) FROM app_settings WHERE key = 'github_token'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(token, 0, "the token from another file must not be merged in");
         for t in tables {
             let n: i64 = target.query_row(&format!("SELECT COUNT(*) FROM {}", t), [], |r| r.get(0)).unwrap();
             assert_eq!(n, 1, "{} should arrive with its one row", t);

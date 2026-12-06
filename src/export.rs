@@ -303,10 +303,12 @@ mod tests {
         let conn = seeded();
         conn.execute("INSERT INTO app_settings (key, value) VALUES ('github_token', x'0102')", []).unwrap();
         conn.execute("INSERT INTO app_settings (key, value) VALUES ('ui.tab', x'0102')", []).unwrap();
+        let before: i64 = conn.query_row("SELECT COUNT(*) FROM app_settings", [], |r| r.get(0)).unwrap();
+        assert!(before >= 2, "the settings table starts with the token and a preference");
         let out = delete(&conn, "all", false).unwrap();
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM app_settings", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0, "delete all left the saved settings behind");
-        assert_eq!(out["removed"]["app_settings"], 2);
+        assert_eq!(out["removed"]["app_settings"], before);
     }
 
     /// A writer that refuses after a few bytes, like a connection the browser closed mid-download.
