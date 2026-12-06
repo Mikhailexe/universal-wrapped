@@ -261,10 +261,25 @@ pub fn session_source_with(id: &str, title: &str, front_host: Option<&str>) -> O
 /// True when a session title names YouTube: "Song - YouTube", "A mix \u{2013} YouTube", or the
 /// music service's own "YouTube Music" wording.
 pub fn is_youtube_title(title: &str) -> bool {
-    let t = title.to_lowercase();
-    // Any mention of the site's name, not only the "- YouTube" suffix: a page title that carries it
-    // anywhere (a tab that adds the channel name, the Arabic word) is still YouTube.
-    t.contains("youtube") || t.contains("يوتيوب")
+    let t = title.trim().to_lowercase();
+    if t == "youtube" || t == "يوتيوب" {
+        return true;
+    }
+    // The site puts its own name at the end of the page title: "Video - YouTube", "Song - YouTube
+    // Music", with a hyphen or a dash, in English or Arabic. A page that merely mentions the word
+    // in the middle — "YouTube strategy - Google Docs" — is not a video, and used to be counted as
+    // one because the test was a plain substring search.
+    const ENDS: [&str; 8] = [
+        "- youtube",
+        "\u{2013} youtube",
+        "\u{2014} youtube",
+        "- youtube music",
+        "\u{2013} youtube music",
+        "\u{2014} youtube music",
+        "- يوتيوب",
+        "- يوتيوب ميوزيك",
+    ];
+    ENDS.iter().any(|end| t.ends_with(end))
 }
 
 /// True while the tab the extension last reported is a Short. A media session carries no such hint,
@@ -274,8 +289,17 @@ static FRONT_IS_SHORT: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// A song on YouTube Music. It is kept, and it is not a video: the YouTube page shows it in its own
 /// songs section instead of counting it among the videos.
 pub fn is_youtube_music_title(title: &str) -> bool {
-    let t = title.to_lowercase();
-    t.contains("youtube music") || t.contains("يوتيوب ميوزيك")
+    let t = title.trim().to_lowercase();
+    t == "youtube music"
+        || t.contains("music.youtube.com")
+        || [
+            "- youtube music",
+            "\u{2013} youtube music",
+            "\u{2014} youtube music",
+            "- يوتيوب ميوزيك",
+        ]
+        .iter()
+        .any(|end| t.ends_with(end))
 }
 
 /// Titles an advertisement plays under, in the two languages his machine reports.
@@ -480,6 +504,48 @@ mod tests {
         );
         assert_eq!(session_source("chrome.exe", "   "), None, "a nameless session is not a play");
         assert_eq!(session_source("", "  "), None);
+    }
+
+    #[test]
+    fn a_page_that_mentions_youtube_is_not_a_video() {
+        // The rule used to be a substring search, so a Google Docs page about YouTube was stored as
+        // a watch and showed up in his video count.
+        assert!(!is_youtube_title("YouTube strategy - Google Docs"));
+        assert!(!is_youtube_title("How to grow on YouTube"));
+        assert_eq!(session_source("chrome.exe", "YouTube strategy - Google Docs"), Some("other"));
+        assert_eq!(
+            session_source_with("chrome.exe", "YouTube strategy - Google Docs", Some("docs.google.com")),
+            Some("other")
+        );
+    }
+
+    #[test]
+    fn a_youtube_page_title_is_recognised() {
+        for t in [
+            "Never Gonna Give You Up - YouTube",
+            "A long mix \u{2013} YouTube",
+            "YouTube",
+            "Song - YouTube Music",
+            "فيديو - يوتيوب",
+        ] {
+            assert!(is_youtube_title(t), "{} is a YouTube page", t);
+        }
+        assert_eq!(session_source("chrome.exe", "Never Gonna Give You Up - YouTube"), Some("youtube"));
+        // A browser session whose title carries no suffix, while the extension reports that the tab
+        // in front is YouTube: the site is the signal, and no window has to be in front for it.
+        assert_eq!(
+            session_source_with("chrome.exe", "Some video", Some("youtube.com/watch?v=x")),
+            Some("youtube")
+        );
+    }
+
+    #[test]
+    fn youtube_music_is_not_recorded_as_video() {
+        // The source is YouTube either way; the kind is what keeps a song out of the video count.
+        assert_eq!(session_source("chrome.exe", "Song - YouTube Music"), Some("youtube"));
+        assert!(is_youtube_music_title("Song - YouTube Music"));
+        assert!(!is_youtube_music_title("Song - YouTube"));
+        assert!(!is_youtube_music_title("YouTube Music strategy - Google Docs"));
     }
 
     #[test]

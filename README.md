@@ -199,7 +199,9 @@ Everything the app collected is in the one `wrapped.db` file (path shown in the 
 NOT TESTED on a real Windows PC: the Windows part type-checks against the Windows API but I could not run it. The counting logic has unit tests.
 
 ## YouTube videos going forward (live capture)
-The same media session carries what a browser plays, so `wrapped track` (and the desktop app) now records YouTube videos too, into the same `youtube_watches` table as the Takeout import, marked `source = 'live'`. Rules:
+The same media session carries what a browser plays, so `wrapped track` (and the desktop app) now records YouTube videos too, into the same `youtube_watches` table as the Takeout import, marked `source = 'live'`.
+
+This is Windows-only: it reads the Windows media session (SMTC), so it does nothing on another system, and it has only ever been exercised on Windows. What decides that a session is YouTube is the page title the session itself carries: the site's name at the end of it ("Video - YouTube", "Song - YouTube Music", in English or Arabic). A page that merely mentions the word in the middle ("YouTube strategy - Google Docs") is not counted. When the title carries no site name, the browser extension's report of the tab in front is the second signal, and no window has to be in front for either. Rules:
 - A browser's session is only recorded as YouTube when the window in front is a YouTube page (its title contains `- YouTube`, which also covers YouTube Music, whatever the browser appends to the title). Other browser video is ignored, so a Netflix tab is not filed as YouTube.
 - A video is stored once it reached 30 s of real playback, the row keeps updating while it plays, pauses and gaps over 15 s (sleep) are not counted, and ads (`Advertisement`) are skipped.
 - The media session gives no video id, so the row's id is a hash of the channel and title. Two different videos with the same title on the same channel look like one.
