@@ -11,14 +11,95 @@ use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 
 /// http(s) only. Lower case, no `www.`, no port, no path. Anything local is refused.
+/// True when an address belongs to the public internet. Everything else is refused before a request
+/// is made: the machine itself, the local network, and the ranges reserved for something that is not
+/// a website. Fetching an icon is the only time this app contacts a site it did not choose, so the
+/// address is the thing that has to be checked.
+fn public_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            let o = v4.octets();
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_broadcast()
+                || v4.is_documentation()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || o[0] == 0
+                || (o[0] == 100 && (64..128).contains(&o[1]))     // 100.64/10, carrier NAT
+                || (o[0] == 192 && o[1] == 0 && o[2] == 0)         // 192.0.0/24
+                || (o[0] == 198 && (o[1] & 0xfe) == 18)            // 198.18/15, benchmarking
+                || (o[0] == 192 && o[1] == 0 && o[2] == 2)         // 192.0.2/24, documentation
+                || (o[0] == 198 && o[1] == 51 && o[2] == 100)      // 198.51.100/24
+                || (o[0] == 203 && o[1] == 0 && o[2] == 113))      // 203.0.113/24
+        }
+        std::net::IpAddr::V6(v6) => {
+            let seg = v6.segments();
+            !(v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || (seg[0] & 0xfe00) == 0xfc00                     // fc00::/7, unique local
+                || (seg[0] & 0xffc0) == 0xfe80                     // fe80::/10, link local
+                || (seg[0] == 0x2001 && seg[1] == 0x0db8)          // documentation
+                || v6.to_ipv4_mapped().map_or(false, |v4| !public_ip(std::net::IpAddr::V4(v4))))
+        }
+    }
+}
+
+/// Resolves a host and refuses it when any address it answers with is not public. A public name that
+/// points at 127.0.0.1 or at the router is the same problem as typing that address directly.
+fn host_resolves_public(host: &str) -> bool {
+    use std::net::ToSocketAddrs;
+    match (host, 443u16).to_socket_addrs() {
+        Ok(addrs) => {
+            let mut seen = false;
+            for a in addrs {
+                seen = true;
+                if !public_ip(a.ip()) {
+                    return false;
+                }
+            }
+            seen
+        }
+        Err(_) => false,
+    }
+}
+
+/// Where a redirect points, or None when it would leave the public internet. Every hop is checked,
+/// not only the first: a public host can answer with a redirect to the machine itself.
+fn redirect_target(current: &str, location: &str) -> Option<String> {
+    let host = host_of(current)?;
+    let next = resolve(&host, location.trim());
+    let next_host = host_of(&next)?;
+    if !host_resolves_public(&next_host) {
+        return None;
+    }
+    Some(next)
+}
+
 pub fn host_of(url: &str) -> Option<String> {
     let rest = url.trim();
     let rest = rest.strip_prefix("https://").or_else(|| rest.strip_prefix("http://"))?;
     let authority = rest.split(['/', '?', '#']).next()?.trim();
     let authority = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
-    let host = authority.split(':').next()?.trim().to_ascii_lowercase();
+    // `[::1]:8080` wraps an IPv6 address in brackets; everything else ends at the port's colon.
+    let host = match authority.strip_prefix('[') {
+        Some(rest) => rest.split(']').next().unwrap_or(""),
+        None => authority.split(':').next()?,
+    }
+    .trim()
+    .to_ascii_lowercase();
     let host = host.strip_prefix("www.").unwrap_or(&host).to_string();
-    if host.is_empty() || !host.contains('.') || host.contains(' ') {
+    if host.is_empty() || host.contains(' ') {
+        return None;
+    }
+    // A literal address is only kept when it is a public one.
+    if let Ok(ip) = host.parse::<std::net::IpAddr>() {
+        return if public_ip(ip) { Some(host) } else { None };
+    }
+    // A single label is a name on this machine or its local network, never a website.
+    if !host.contains('.') {
         return None;
     }
     if host == "localhost" || host.starts_with("127.") || host == "0.0.0.0" {
@@ -295,19 +376,44 @@ fn resolve(host: &str, href: &str) -> String {
 }
 
 fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
-    let agent = ureq::builder().timeout(std::time::Duration::from_secs(6)).build();
-    let resp = agent
-        .get(url)
-        .set("User-Agent", "universal-wrapped/0.1 (favicon)")
-        .call()
-        .map_err(|e| e.to_string())?;
-    let mut buf = Vec::new();
     use std::io::Read;
-    resp.into_reader()
-        .take(MAX_ICON_BYTES as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| e.to_string())?;
-    Ok(buf)
+    let mut url = url.to_string();
+    // Redirects are followed by hand, one hop at a time, so every destination is checked the same way
+    // the first address is. A public site that redirects to 127.0.0.1 is the same attack as typing it.
+    for _ in 0..4 {
+        let host = host_of(&url).ok_or_else(|| format!("{} is not a public website", url))?;
+        if !host_resolves_public(&host) {
+            return Err(format!("{} resolves to an address that is not on the public internet", host));
+        }
+        let agent = ureq::builder()
+            .timeout(std::time::Duration::from_secs(6))
+            .redirects(0)
+            .build();
+        let call = agent.get(&url).set("User-Agent", "universal-wrapped/0.1 (favicon)").call();
+        let resp = match call {
+            Ok(r) => r,
+            Err(ureq::Error::Status(code, r)) if (300..400).contains(&code) => {
+                let loc = r.header("location").unwrap_or("").to_string();
+                url = redirect_target(&url, &loc)
+                    .ok_or_else(|| format!("{} redirects somewhere that is not public", host))?;
+                continue;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        if (300..400).contains(&resp.status()) {
+            let loc = resp.header("location").unwrap_or("").to_string();
+            url = redirect_target(&url, &loc)
+                .ok_or_else(|| format!("{} redirects somewhere that is not public", host))?;
+            continue;
+        }
+        let mut buf = Vec::new();
+        resp.into_reader()
+            .take(MAX_ICON_BYTES as u64)
+            .read_to_end(&mut buf)
+            .map_err(|e| e.to_string())?;
+        return Ok(buf);
+    }
+    Err("too many redirects".to_string())
 }
 
 /// One fetch: the site's own /favicon.ico, then the icon its home page declares.
@@ -583,6 +689,56 @@ mod tests {
         assert_eq!(resolve("example.com", "//cdn.example/i.png"), "https://cdn.example/i.png");
         assert!(icon_href("<html><head><title>x</title></head></html>").is_none());
         assert!(icon_href(r#"<link rel="icon" href="data:image/png;base64,AAA">"#).is_none());
+    }
+
+    #[test]
+    fn host_of_rejects_private_ipv4() {
+        for u in [
+            "http://192.168.1.5/x",
+            "http://10.0.0.1/",
+            "http://172.16.4.4:8080/",
+            "http://0.0.0.0/",
+            "http://100.64.0.1/",
+            "http://198.18.0.1/",
+        ] {
+            assert_eq!(host_of(u), None, "{} must not be fetched", u);
+        }
+        // A public literal is still a website.
+        assert_eq!(host_of("http://93.184.216.34/favicon.ico"), Some("93.184.216.34".to_string()));
+    }
+
+    #[test]
+    fn host_of_rejects_link_local_addresses() {
+        // 169.254.169.254 is the cloud metadata service: the classic target of this kind of request.
+        assert_eq!(host_of("http://169.254.169.254/latest/meta-data/"), None);
+        assert_eq!(host_of("http://169.254.1.1/"), None);
+        assert_eq!(host_of("http://[fe80::1]/"), None);
+    }
+
+    #[test]
+    fn host_of_rejects_private_ipv6() {
+        for u in ["http://[::1]/", "http://[fd00::1]/", "http://[fc00::1]/", "http://[::ffff:127.0.0.1]/"] {
+            assert_eq!(host_of(u), None, "{} must not be fetched", u);
+        }
+    }
+
+    #[test]
+    fn icon_fetch_rejects_single_label_hosts() {
+        assert_eq!(host_of("http://intranet/favicon.ico"), None);
+        assert_eq!(host_of("http://router/"), None);
+        assert_eq!(host_of("https://example.com/favicon.ico"), Some("example.com".to_string()));
+    }
+
+    #[test]
+    fn icon_redirect_to_private_address_is_blocked() {
+        // A public site answering with a redirect to the machine itself must not be followed, and
+        // neither must one pointing at the local network.
+        assert_eq!(redirect_target("https://example.com/", "http://127.0.0.1:8787/api/export"), None);
+        assert_eq!(redirect_target("https://example.com/", "http://169.254.169.254/"), None);
+        assert_eq!(redirect_target("https://example.com/", "//192.168.0.10/icon.png"), None);
+        // A redirect that stays on the public internet is followed.
+        let next = redirect_target("https://example.com/", "https://93.184.216.34/icon.png");
+        assert_eq!(next, Some("https://93.184.216.34/icon.png".to_string()));
     }
 
     #[test]
