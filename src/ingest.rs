@@ -222,6 +222,8 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
     // not, and the setting goes back to normal before this function returns.
     let _ = conn.execute_batch("PRAGMA trusted_schema=OFF");
     let mut lines: Vec<String> = Vec::new();
+    let mut skipped: Vec<String> = Vec::new();
+    let mut skipped_total: i64 = 0;
     let res = (|| -> Result<(), String> {
         // ATTACH cannot run inside a transaction, the copying can: all or nothing.
         let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
@@ -264,6 +266,35 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
             if shared.is_empty() {
                 continue;
             }
+            // What the other file holds, and how much of it is already here. Without both, a row the
+            // copy could not take is indistinguishable from a row that was already present, and a
+            // source whose schema no longer matches would come back as a quiet zero.
+            let source: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM old.{}", t), [], |r| r.get(0)).unwrap_or(0);
+            let present: i64 = {
+                let pk: Vec<String> = conn
+                    .prepare(&format!("SELECT name FROM pragma_table_info('{}', 'old') WHERE pk > 0", t))
+                    .and_then(|mut st| st.query_map([], |r| r.get::<_, String>(0)).map(|m| m.flatten().collect()))
+                    .unwrap_or_default();
+                if pk.len() == 1 && safe(&pk[0]) {
+                    conn.query_row(
+                        &format!("SELECT COUNT(*) FROM old.{t} o JOIN main.{t} m ON m.{c} = o.{c}", t = t, c = pk[0]),
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0)
+                } else if t == "samples" {
+                    // `samples` keeps a surrogate id, so a sample is recognised by what it is.
+                    conn.query_row(
+                        "SELECT COUNT(*) FROM old.samples o WHERE EXISTS (SELECT 1 FROM main.samples m \
+                         WHERE m.ts = o.ts AND m.app = o.app AND m.title = o.title)",
+                        [],
+                        |r| r.get(0),
+                    )
+                    .unwrap_or(0)
+                } else {
+                    0
+                }
+            };
             let list = shared.join(", ");
             let sql = if t == "samples" {
                 format!(
@@ -276,7 +307,16 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
             };
             conn.execute(&sql, []).map_err(|e| format!("{}: {}", t, e))?;
             let after: i64 = conn.query_row(&format!("SELECT COUNT(*) FROM main.{}", t), [], |r| r.get(0)).unwrap_or(0);
-            lines.push(format!("{} {}", after - before, t.replace('_', " ")));
+            let added = after - before;
+            lines.push(format!("{} {}", added, t.replace('_', " ")));
+            // A row that is neither already here nor copied was refused by a constraint, which means
+            // the other file's table and this one disagree about what a row needs. Reported rather
+            // than swallowed: "skipped 4000 in web visits" instead of a quiet zero.
+            let skipped_now = (source - present - added).max(0);
+            if skipped_now > 0 {
+                skipped.push(format!("{} {}", skipped_now, t.replace('_', " ")));
+                skipped_total += skipped_now;
+            }
         }
         tx.commit().map_err(|e| e.to_string())?;
         Ok(())
@@ -288,7 +328,17 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
             "ok": true,
             // The per-table counts, so a caller can say what came in without listing seven zeroes.
             "added": lines,
-            "message": format!("Old database merged. Added: {}.", if lines.is_empty() { "nothing new".to_string() } else { lines.join(", ") })
+            "skipped": skipped,
+            "skipped_total": skipped_total,
+            "message": format!(
+                "Old database merged. Added: {}.{}",
+                if lines.is_empty() { "nothing new".to_string() } else { lines.join(", ") },
+                if skipped_total > 0 {
+                    format!(" {} row(s) could not be copied because that table does not match this one: {}.", skipped_total, skipped.join(", "))
+                } else {
+                    String::new()
+                }
+            )
         }),
         Err(e) => fail(e),
     }
@@ -373,6 +423,44 @@ mod tests {
         let n: i64 = target.query_row("SELECT COUNT(*) FROM samples", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1, "a refused file must leave the destination exactly as it was");
         let _ = std::fs::remove_file(&bad);
+    }
+
+    #[test]
+    fn merge_db_reports_rows_it_could_not_copy() {
+        let a = tmp("mismatch-target");
+        let b = tmp("mismatch-other");
+        let target = crate::db::open(a.to_str().unwrap()).unwrap();
+        let other = crate::db::open(b.to_str().unwrap()).unwrap();
+        target
+            .execute("INSERT INTO web_visits (minute, host, url, title) VALUES (5,'mine.com','https://mine.com','mine')", [])
+            .unwrap();
+        other
+            .execute(
+                "INSERT INTO github_events (id, kind, repo, created_at, week) VALUES ('e1','PushEvent','me/r','2026-11-01T10:00:00Z','2026-W44')",
+                [],
+            )
+            .unwrap();
+        // A web_icons table that lost its NOT NULL `mime` column: those rows cannot be copied, and a
+        // merge that said only "nothing new" would be hiding a schema mismatch.
+        other
+            .execute_batch(
+                "DROP TABLE web_icons;
+                 CREATE TABLE web_icons (host TEXT PRIMARY KEY, bytes BLOB, fetched_at TEXT);
+                 INSERT INTO web_icons (host, bytes, fetched_at) VALUES ('x.com', x'00', '2026-12-01T00:00:00Z');
+                 INSERT INTO web_icons (host, bytes, fetched_at) VALUES ('y.com', x'00', '2026-12-01T00:00:00Z');",
+            )
+            .unwrap();
+        let out = merge_other(&target, b.to_str().unwrap());
+        assert_eq!(out["ok"], serde_json::json!(true), "{}", out);
+        assert_eq!(out["skipped_total"], serde_json::json!(2), "{}", out);
+        assert!(out["message"].as_str().unwrap().contains("web icons"), "{}", out);
+        // What the destination already had is untouched, and the healthy table still came across.
+        let mine: i64 = target
+            .query_row("SELECT COUNT(*) FROM web_visits WHERE host = 'mine.com'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(mine, 1);
+        let events: i64 = target.query_row("SELECT COUNT(*) FROM github_events", [], |r| r.get(0)).unwrap();
+        assert_eq!(events, 1);
     }
 
     #[test]
