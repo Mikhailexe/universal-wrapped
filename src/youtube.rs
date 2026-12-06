@@ -768,7 +768,8 @@ mod tests {
         }
         // A search is not a watch, and an ad is not a video he chose.
         html.push_str(r#"<div class="outer-cell"><div class="content-cell">Searched for <a href="https://www.youtube.com/watch?v=zzz">something</a><br>Dec 1, 2026, 7:00:00 PM EET</div></div>"#);
-        html.push_str(r#"<div class="outer-cell"><div class="content-cell">Watched a video<br><a href="https://www.youtube.com/watch?v=ad1">An ad</a><br><div class="mdl-typography--caption">From Google Ads</div><br>Dec 1, 2026, 8:00:00 PM EET</div></div>"#);
+        // A real ad row carries no video link: that is how it is told apart from a watch.
+        html.push_str(r#"<div class="outer-cell"><div class="content-cell"><a href="https://www.googleadservices.com/pagead/aclk?x=1">Something for sale</a><br><div class="mdl-typography--caption">From Google Ads</div><br>Dec 1, 2026, 8:00:00 PM EET</div></div>"#);
         html.push_str("</body></html>");
         std::fs::write(&file, html).unwrap();
         let path = file.to_string_lossy().to_string();
