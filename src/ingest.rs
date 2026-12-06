@@ -529,7 +529,8 @@ mod tests {
     #[test]
     fn zip_cumulative_actual_bytes_are_limited() {
         use std::io::Write;
-        let dir = tmp("zip-cap");
+        let dbp = tmp("zip-cap");
+        let dir = dbp.parent().unwrap().to_path_buf();
         let zpath = dir.join("takeout.zip");
         {
             let f = std::fs::File::create(&zpath).unwrap();
@@ -552,7 +553,8 @@ mod tests {
     /// way out, whatever went wrong inside it.
     #[test]
     fn a_failed_import_leaves_no_temp_folder() {
-        let dir = tmp("temp-guard");
+        let dbp = tmp("temp-guard");
+        let dir = dbp.parent().unwrap().to_path_buf();
         let work = dir.join("wrapped-import-test");
         std::fs::create_dir_all(&work).unwrap();
         std::fs::write(work.join("half.json"), b"{}").unwrap();
@@ -568,8 +570,8 @@ mod tests {
     /// nothing behind: no raw copy, no temp folder.
     #[test]
     fn a_zip_that_is_not_a_zip_is_refused() {
-        let dir = tmp("bad-zip");
-        let dbp = dir.join("wrapped.db");
+        let dbp = tmp("bad-zip");
+        let dir = dbp.parent().unwrap().to_path_buf();
         let conn = crate::db::open(dbp.to_str().unwrap()).unwrap();
         let up = dir.join("takeout.zip");
         std::fs::write(&up, b"this is not a zip at all").unwrap();
