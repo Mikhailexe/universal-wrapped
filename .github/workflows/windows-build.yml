@@ -54,6 +54,10 @@ jobs:
           }
       - name: Collect files
         shell: pwsh
+        env:
+          # Only read to decide what this build owes: a build with a key must be signed, and a build
+          # without one says out loud that updates are off instead of failing.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item src-tauri\target\release\wrapped-desktop.exe out\UniversalWrapped.exe
@@ -65,13 +69,18 @@ jobs:
           $sig = Get-ChildItem src-tauri\target\release\bundle -Recurse -Include *.nsis.zip.sig | Select-Object -First 1
           $zip = Get-ChildItem src-tauri\target\release\bundle -Recurse -Include *.nsis.zip | Select-Object -First 1
           $tag = "${{ inputs.release_tag }}"
-          if (-not $sig -or -not $zip) {
-            # A build without the signing secret is still worth testing, so it is only an error
-            # when the build is going to a release: a release must be able to update itself.
-            if ($tag -ne "") {
-              Write-Error "No signed updater bundle, and this build is going to release $tag. Set TAURI_SIGNING_PRIVATE_KEY in the repo secrets."
-            }
-            Write-Warning "No updater bundle in this build: auto-update is off until TAURI_SIGNING_PRIVATE_KEY exists. No latest.json was written."
+          $have_key = [bool]$env:TAURI_SIGNING_PRIVATE_KEY
+          if ($have_key -and (-not $sig -or -not $zip) -and $tag -ne "") {
+            # The key is configured, so a tagged build that produced no signed bundle is broken,
+            # and it has to fail rather than publish a release that cannot update itself.
+            Write-Error "TAURI_SIGNING_PRIVATE_KEY is set, but this build produced no signed updater bundle, so it cannot go to release $tag."
+          }
+          if (-not $have_key) {
+            # No key configured is a different case, and an honest one: installers are still built
+            # and published, and auto-update is off until a key exists. Said once, plainly.
+            Write-Host "Updates are off: no signing key is configured, so this build has no updater bundle and no latest.json. The installers are published and he installs them by hand."
+          } elseif (-not $sig -or -not $zip) {
+            Write-Warning "No updater bundle in this build, so no latest.json was written."
           } elseif ($tag -eq "") {
             # A manifest whose download URL points at no release is worse than no manifest: the app
             # would find an update it cannot fetch.
