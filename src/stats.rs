@@ -69,6 +69,9 @@ impl Source {
             Source::Youtube => vec![
                 TabMeta { id: "videos", label: "Videos", col: "Video", count_label: Some("Watches"), weight_kind: None },
                 TabMeta { id: "channels", label: "Channels", col: "Channel", count_label: Some("Videos"), weight_kind: None },
+                // Shorts are kept and shown, and they are not videos: their own tab, their own
+                // count, and they stay out of the videos number, the channels and the unique videos.
+                TabMeta { id: "shorts", label: "Shorts", col: "Short", count_label: Some("Watches"), weight_kind: None },
             ],
             Source::Github => vec![
                 TabMeta { id: "repos", label: "Repos", col: "Repository", count_label: Some("Commits"), weight_kind: None },
@@ -136,14 +139,20 @@ fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Resu
         }
         Source::Youtube => {
             let mut st = conn
-                .prepare("SELECT watched_at, title, channel, video_id FROM youtube_watches WHERE kind = 'video' AND watched_at >= ?1 AND watched_at < ?2 ORDER BY watched_at")
+                .prepare("SELECT watched_at, title, channel, video_id, kind FROM youtube_watches WHERE kind IN ('video','short') AND watched_at >= ?1 AND watched_at < ?2 ORDER BY watched_at")
                 .map_err(e)?;
             let rows = st
-                .query_map(params![f, t], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
+                .query_map(params![f, t], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))
                 .map_err(e)?;
             for row in rows {
-                let (at, title, channel, vid) = row.map_err(e)?;
+                let (at, title, channel, vid, kind) = row.map_err(e)?;
                 let Some(ts) = parse_utc(&at) else { continue };
+                if kind == "short" {
+                    // Its own tab, and nothing else: not a video, not a channel play, not a unique
+                    // video. He asked for them counted apart, not hidden.
+                    out.push(Ev { ts, w: 1, items: vec![(2, title, channel)], uniq: String::new() });
+                    continue;
+                }
                 let mut items = vec![(0, title.clone(), channel.clone())];
                 if !channel.is_empty() {
                     items.push((1, channel.clone(), String::new()));
@@ -383,7 +392,10 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
             a.count += 1;
             a.weight += e.w;
         }
-        uniq.insert(&e.uniq);
+        // A row that carries no unique key (a Short) must not collapse every other key into one.
+        if !e.uniq.is_empty() {
+            uniq.insert(&e.uniq);
+        }
         if let Some(l) = local(e.ts) {
             by_hour[l.hour() as usize] += e.w;
             by_weekday[l.weekday().num_days_from_monday() as usize] += e.w;
@@ -423,6 +435,9 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
     };
     let change_note = change_pct.map(|c| if c == 0.0 { "same as the previous period".to_string() } else { format!("{} {}% vs the same stretch of the previous period", if c > 0.0 { "up" } else { "down" }, c.abs()) });
     let active_days = active.len() as i64;
+    // Events that count as a play of the source's own first tab: for YouTube that is a video, so a
+    // Short is left out of it.
+    let video_plays = evs.iter().filter(|e| e.items.iter().any(|(ti, _, _)| *ti == 0)).count() as i64;
 
     let kpis = match src {
         Source::Spotify => vec![
@@ -433,7 +448,8 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
             kpi("Peak hour", peak, "hour", Some("most listening".into())),
         ],
         Source::Youtube => vec![
-            kpi("Videos watched", Some(evs.len() as i64), "count", change_note),
+            // Videos only: a Short is counted in its own tab, never here.
+            kpi("Videos watched", Some(video_plays), "count", change_note),
             kpi("Channels", Some(distinct[1] as i64), "count", Some("different channels".into())),
             kpi("Unique videos", Some(uniq.len() as i64), "count", Some("not counting rewatches".into())),
             kpi("Active days", Some(active_days), "count", Some("days with a watch".into())),
