@@ -575,7 +575,7 @@ mod tests {
         let conn = crate::db::open(dbp.to_str().unwrap()).unwrap();
         let up = dir.join("takeout.zip");
         std::fs::write(&up, b"this is not a zip at all").unwrap();
-        let out = import_upload(&conn, "kind=youtube&name=takeout.zip", &up);
+        let out = import_upload(&conn, "/api/import?kind=youtube&name=takeout.zip", &up);
         assert_eq!(out["ok"], serde_json::json!(false), "{}", out);
         let msg = out["error"].as_str().unwrap_or_default();
         assert!(msg.contains("ZIP"), "the message has to say what was wrong: {}", msg);
