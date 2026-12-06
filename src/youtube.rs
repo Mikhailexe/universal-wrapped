@@ -667,7 +667,7 @@ fn parse_html(text: &str) -> (Vec<Entry>, Option<String>) {
             rest = &rest[pos + "outer-cell".len()..];
             let end = rest.find("outer-cell").unwrap_or(rest.len());
             let cell = &rest[..end];
-            let e = parse_html_cell(cell, true);
+            let e = parse_html_cell(cell);
             if matches!(e, Entry::Bad) && example.is_none() {
                 example = Some(trunc(strip_tags(cell).trim(), 90));
             }
@@ -688,7 +688,7 @@ fn parse_html(text: &str) -> (Vec<Entry>, Option<String>) {
         // End of this history cell.
         let cell_end = rest[pos..].find("</div>").map(|e| pos + e).unwrap_or(rest.len());
         let cell = &rest[block_start..cell_end];
-        let e = parse_html_cell(cell, false);
+        let e = parse_html_cell(cell);
         if matches!(e, Entry::Bad) && example.is_none() {
             example = Some(trunc(strip_tags(cell).trim(), 90));
         }
@@ -698,11 +698,7 @@ fn parse_html(text: &str) -> (Vec<Entry>, Option<String>) {
     (out, example)
 }
 
-/// `strict` is set for the My Activity markup, where every row opens with a verb ("Watched a
-/// video", "Searched for ...", "Viewed ..."). There a row that does not say it watched something is
-/// not a watch even if it carries a video link, because a search carries one too. The older, plainer
-/// markup has no verb at all, so it is read without that requirement.
-fn parse_html_cell(cell: &str, strict: bool) -> Entry {
+fn parse_html_cell(cell: &str) -> Entry {
     // The caption block ("Products:", "Why is this here?") is furniture and carries its own links,
     // so the row body stops before it.
     let body = cell.split("mdl-typography--caption").next().unwrap_or(cell);
@@ -720,11 +716,14 @@ fn parse_html_cell(cell: &str, strict: bool) -> Entry {
         || first_line.to_lowercase().starts_with("watched")
         || row_text.contains("Watched")
         || row_text.contains("شاهدت");
-    let is_search = matches!(classify(first_line, "", is_ad), Some(Kind::Activity));
+    // Checked anywhere in the row, not only at its start: the cell Google writes begins with the
+    // tail of the surrounding markup (a quote and a ">"), so the verb is rarely the first character.
+    let lower_row = row_text.to_lowercase();
+    let is_search = ACTIVITY_VERBS.iter().any(|v| lower_row.contains(v));
     let has_watch_link = links
         .iter()
         .any(|(h, _)| h.contains("watch?v=") || h.contains("youtu.be/") || h.contains("/shorts/"));
-    if !has_watch_link || is_search || (strict && !watched_action) {
+    if !has_watch_link || is_search {
         let text = row_text;
         if is_ad {
             return Entry::Filtered;
@@ -1124,7 +1123,7 @@ mod tests {
         assert_eq!(stats.filtered, 1);
         assert_eq!(stats.songs, 1);
         let n: i64 = c.query_row("SELECT COUNT(*) FROM youtube_watches", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 4);
+        assert_eq!(n, 5, "four videos and the YouTube Music song");
         let removed: i64 = c
             .query_row("SELECT COUNT(*) FROM youtube_watches WHERE video_id LIKE 'h%'", [], |r| r.get(0))
             .unwrap();
@@ -1265,19 +1264,19 @@ mod tests {
         let d = parse_takeout_date("3 Dec 2026, 19:12:46 EET").expect("day-first date must parse");
         assert_eq!(d.0, "2026-12-03T17:12:46Z");
         let cell = "<a href=\"https://www.youtube.com/watch?v=j7TR6neScMg\">عنوان</a><br>Watched at 17:12<br>3 Dec 2026, 19:12:46 EET<br></div>";
-        match parse_html_cell(cell, true) {
+        match parse_html_cell(cell) {
             Entry::Ok(w) => assert_eq!(w.watched_at, "2026-12-03T17:12:46Z"),
             _ => panic!("his watch row must be kept"),
         }
         // A search that happens to carry a video link is a search, not a watch.
         let search = "Searched for <a href=\"https://youtu.be/n_2RhCnfxDE\">n_2RhCnfxDE</a><br>5 Dec 2026, 12:33:17 EET<br></div>";
-        match parse_html_cell(search, true) {
+        match parse_html_cell(search) {
             Entry::NotAWatch => {}
             _ => panic!("a search row must not be counted as a watch"),
         }
         // A watch whose video has no link left is still a watch.
         let gone = "Watched<br>Watched at 17:12<br>3 Dec 2026, 19:12:46 EET<br></div>";
-        match parse_html_cell(gone, true) {
+        match parse_html_cell(gone) {
             Entry::Unlinked(w) => assert_eq!(w.watched_at, "2026-12-03T17:12:46Z"),
             _ => panic!("a watch with no link must be kept"),
         }
