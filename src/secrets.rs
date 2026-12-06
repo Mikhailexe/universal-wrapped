@@ -174,6 +174,21 @@ mod tests {
 
     /// A missing token and a token this account cannot read look the same to the sync, and they must
     /// not look the same to the person: one is public mode by choice, the other is a problem.
+    /// The README used to promise the token was never stored, which stopped being true the day the
+    /// Data page could save one. What it says has to match what the app does.
+    #[test]
+    fn readme_token_policy_matches_implementation() {
+        let readme = include_str!("../README.md");
+        assert!(readme.contains("GITHUB_TOKEN"), "the README has to name the environment variable");
+        assert!(readme.contains("DPAPI"), "the README has to say how a saved token is protected");
+        assert!(readme.contains("same account on the same machine"), "the README has to say who can decrypt it");
+        assert!(
+            !readme.contains("never stored or written anywhere"),
+            "the README still claims the token is never stored, which the Data page contradicts"
+        );
+        assert!(readme.contains("delete everything"), "the README has to say how to remove it");
+    }
+
     #[test]
     fn token_status_distinguishes_missing_from_unreadable() {
         let c = db();

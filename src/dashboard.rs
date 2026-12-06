@@ -903,6 +903,20 @@ mod tests {
         assert!(take_slot(&open, MAX_CONNECTIONS).is_some(), "the freed slot has to be usable again");
     }
 
+    /// The extension looks at exactly the ports the app binds, and the README is where a person
+    /// learns that. A README that names one fixed port sends them to the wrong place when it is busy.
+    #[test]
+    fn readme_port_range_matches_implementation() {
+        let readme = include_str!("../README.md");
+        let range = format!("{}-{}", EXT_PORT_FIRST, EXT_PORT_LAST);
+        assert!(readme.contains(&range), "the README has to name the range the app binds: {}", range);
+        assert!(readme.contains("first free port"), "the README has to say the app takes the first free port");
+        assert!(
+            !readme.contains("a free port the OS picks at each start"),
+            "the app binds inside the extension's range; it does not let the OS pick every time"
+        );
+    }
+
     /// The status the page reads has to tell "no token" apart from "a token this account cannot
     /// read", or a broken token looks exactly like a deliberate choice to stay public.
     #[test]

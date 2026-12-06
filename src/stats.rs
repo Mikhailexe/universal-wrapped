@@ -72,6 +72,9 @@ impl Source {
                 // Shorts are kept and shown, and they are not videos: their own tab, their own
                 // count, and they stay out of the videos number, the channels and the unique videos.
                 TabMeta { id: "shorts", label: "Shorts", col: "Short", count_label: Some("Watches"), weight_kind: None },
+                // YouTube Music songs, on their own tab: a song is a play of a track, not a video
+                // watch, and it used to be imported and then never shown on this page at all.
+                TabMeta { id: "songs", label: "Songs", col: "Song", count_label: Some("Plays"), weight_kind: None },
             ],
             Source::Github => vec![
                 TabMeta { id: "repos", label: "Repos", col: "Repository", count_label: Some("Commits"), weight_kind: None },
@@ -139,7 +142,7 @@ fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Resu
         }
         Source::Youtube => {
             let mut st = conn
-                .prepare("SELECT watched_at, title, channel, video_id, kind FROM youtube_watches WHERE kind IN ('video','short') AND watched_at >= ?1 AND watched_at < ?2 ORDER BY watched_at")
+                .prepare("SELECT watched_at, title, channel, video_id, kind FROM youtube_watches WHERE kind IN ('video','short','song') AND watched_at >= ?1 AND watched_at < ?2 ORDER BY watched_at")
                 .map_err(e)?;
             let rows = st
                 .query_map(params![f, t], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?, r.get::<_, String>(4)?)))
@@ -151,6 +154,13 @@ fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Resu
                     // Its own tab, and nothing else: not a video, not a channel play, not a unique
                     // video. He asked for them counted apart, not hidden.
                     out.push(Ev { ts, w: 1, items: vec![(2, title, channel)], uniq: String::new() });
+                    continue;
+                }
+                if kind == "song" {
+                    // YouTube Music, on its own tab for the same reason: a song played is not a
+                    // video watched, so it stays out of the videos, the channels and the unique
+                    // videos. Only the song row is kept, with the artist under it.
+                    out.push(Ev { ts, w: 1, items: vec![(3, title, channel)], uniq: String::new() });
                     continue;
                 }
                 let mut items = vec![(0, title.clone(), channel.clone())];
@@ -582,7 +592,7 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
         ),
         Source::Youtube => (
             vec![
-                "Source: your Google Takeout watch history, plus videos the tracker recorded live from the browser's media session while a YouTube tab was in front. Counts only, no watch time. HTML exports read the clock as this PC's local time.",
+                "Source: your Google Takeout watch history, plus videos the tracker recorded live from the browser's media session while a YouTube tab was in front. Counts only, no watch time. YouTube Music songs and Shorts have their own tabs and are not counted as videos. HTML exports read the clock as this PC's local time.",
             ],
             vec!["watch time", "thumbnails", "likes"],
         ),
@@ -696,6 +706,71 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         db::init(&c).unwrap();
         c
+    }
+
+    /// YouTube Music songs are imported with their own kind. They were counted in the summary and
+    /// never shown on the YouTube page, so this holds the tab that shows them, and holds them out of
+    /// the video numbers.
+    #[test]
+    fn youtube_songs_have_their_own_tab() {
+        let c = mem();
+        for (at, title, channel, vid, kind) in [
+            ("2026-12-04T20:00:00Z", "A video", "Chan", "v1", "video"),
+            ("2026-12-04T21:00:00Z", "A song", "Artist", "", "song"),
+            ("2026-12-04T21:30:00Z", "A song", "Artist", "", "song"),
+            ("2026-12-04T22:00:00Z", "A short", "Chan", "s1", "short"),
+        ] {
+            c.execute(
+                "INSERT INTO youtube_watches (video_id, watched_at, title, channel, week, kind) VALUES (?4, ?1, ?2, ?3, substr(?1, 1, 10), ?5)",
+                params![at, title, channel, vid, kind],
+            )
+            .unwrap();
+        }
+        let v = stats_json(&c, "youtube", "all").unwrap();
+        let tabs = v["tabs"].as_array().unwrap();
+        assert_eq!(tabs.len(), 4, "videos, channels, shorts and songs: {:?}", tabs);
+        assert_eq!(tabs[3]["label"], "Songs");
+        let songs = tabs[3]["rows"].as_array().unwrap();
+        assert_eq!(songs.len(), 1, "two plays of one song are one row: {:?}", songs);
+        assert_eq!(songs[0]["count"], 2, "{:?}", songs);
+        assert_eq!(songs[0]["sub"], "Artist", "{:?}", songs);
+        // A song is not a video: the videos tab, the video count and the unique videos stay at one.
+        assert_eq!(tabs[0]["rows"].as_array().unwrap().len(), 1, "only the video is on the videos tab");
+        assert_eq!(v["kpis"][0]["value"], 1, "videos watched: {:?}", v["kpis"][0]);
+        assert_eq!(v["kpis"][2]["value"], 1, "unique videos: {:?}", v["kpis"][2]);
+    }
+
+    /// A source with nothing imported must never read as a week of zeroes: every number is blank
+    /// with the reason, and there is no date range to report.
+    #[test]
+    fn empty_dataset_is_not_misrepresented_as_zero_activity() {
+        let c = mem();
+        let v = stats_json(&c, "youtube", "week").unwrap();
+        assert_eq!(v["state"], "nothing_imported");
+        for k in v["kpis"].as_array().unwrap() {
+            assert!(k["value"].is_null(), "a number where there is no data: {}", k);
+        }
+        assert!(v["range"]["first"].is_null());
+        for tab in v["tabs"].as_array().unwrap() {
+            assert!(tab["rows"].as_array().unwrap().is_empty(), "{} has rows in an empty database", tab["label"]);
+        }
+    }
+
+    /// The other side of the same rule: when there is data for the period and nothing was played in
+    /// it, the answer is a real zero, not a dash. A file holding only skipped plays is that case.
+    #[test]
+    fn zero_activity_is_displayed_as_zero() {
+        let c = mem();
+        c.execute(
+            "INSERT INTO spotify_plays (ended_at, artist, track, album, ms_played, week, source) VALUES ('2026-12-04T20:00:00Z','A','x','al',12000,'2026-W49','export')",
+            [],
+        )
+        .unwrap();
+        let v = stats_json(&c, "spotify", "all").unwrap();
+        assert_eq!(v["state"], "ok", "there is data, so the period is inside it");
+        assert_eq!(v["kpis"][1]["value"], 0, "plays must read 0, not nothing: {:?}", v["kpis"][1]);
+        assert_eq!(v["kpis"][0]["value"], 0, "listening time: {:?}", v["kpis"][0]);
+        assert!(!v["kpis"][1]["value"].is_null());
     }
 
     #[test]

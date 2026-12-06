@@ -34,9 +34,9 @@ Import your GitHub activity into the same `wrapped.db`, then summarize it.
     .\target\release\wrapped.exe github sync
 
 With a token you get your private repos and a much higher request limit.
-The token is read from the GITHUB_TOKEN environment variable only. It is
-never stored or written anywhere by the app. In PowerShell (one time per
-session, before the sync):
+`wrapped github sync` reads the token from the GITHUB_TOKEN environment variable and keeps it
+for that one run; the command never writes it anywhere. In PowerShell (one time per session,
+before the sync):
 
     $env:GITHUB_TOKEN = "ghp_your_token_here"
     .\target\release\wrapped.exe github sync
@@ -44,6 +44,15 @@ session, before the sync):
 Without a token, public data only:
 
     .\target\release\wrapped.exe github sync --user Mikhailexe
+
+### Saving the token in the app
+The desktop app can keep the token so you do not have to type it again: Data page > GitHub >
+Save token (Forget token removes it). It is encrypted with Windows DPAPI before it is written,
+in the app's own settings table, and Windows only lets the same account on the same machine
+decrypt it: another Windows account, a new Windows install or a reset user profile shows
+"token saved but unreadable" and you save it again. It never leaves the machine, it is not in
+the JSON export, it is never written to the log, and "delete everything" on the Data page
+removes it.
 
 ### Summary
 
@@ -126,7 +135,7 @@ The sample files in tests/fixtures are approximations, not real exports.
 cargo run --release -- dashboard
 ```
 
-Starts a small server on `127.0.0.1:8787` (this machine only) and opens your browser on Windows. Use `--port N` to change the port and `--no-open` to skip opening the browser. If that port is already taken by another program, it says so, moves to the next free port and opens the browser at the address it really uses. Press Ctrl+C to stop. The page shows screen time, GitHub, Spotify and YouTube, with a This week / Last week / This month switch. It reads the same SQLite database as the other commands and needs no internet.
+Starts a small server on `127.0.0.1:8787` (this machine only) and opens your browser on Windows. Use `--port N` to change the port and `--no-open` to skip opening the browser. It takes the first free port in 8787-8800, the range the browser extension looks at, and opens the browser at the address it really uses. If every port in that range is taken it says so and falls back to a port the OS picks; the extension then needs that number typed on its options page. Press Ctrl+C to stop. The page shows screen time, GitHub, Spotify and YouTube, with a This week / Last week / This month switch. It reads the same SQLite database as the other commands and needs no internet.
 
 Verified on Linux: the endpoints respond, bad input gets 400, a foreign Host header gets 403, and a headless Chrome screenshot shows the page rendering. Not verified on Windows.
 
@@ -142,14 +151,14 @@ npm install
 npm run build     # writes ../assets/index.html; then rebuild with cargo
 ```
 
-For live editing: run `wrapped dashboard --no-open` in one terminal and `npm run dev` in `ui/` in another (the dev server proxies `/api` to port 8787).
+For live editing: run `wrapped dashboard --no-open --port 8787` in one terminal and `npm run dev` in `ui/` in another. The dev server proxies `/api` to port 8787 exactly, so while you edit, the dashboard has to be the program holding 8787 (stop whatever else has it).
 
 ## Desktop app (Tauri 2) - NOT TESTED after the tray change
 One app instead of PowerShell windows. It shows the dashboard (opens on Stats), runs the tracker in the background (active window every 5 s, plus Spotify songs and YouTube videos from the Windows media session) and lives in the system tray.
 - Closing the window hides it to the tray. Tracking keeps running. Tray icon: left click opens the window; right click menu: Open, "Start with Windows" (tick box), "Quit (stops tracking)".
 - "Start with Windows" writes a per-user entry in HKCU\Software\Microsoft\Windows\CurrentVersion\Run (no admin). After a Windows start the app opens hidden in the tray. Untick it to remove the entry.
 - Only one copy runs: starting it again brings the first window back.
-- The window loads the page from the app's own local server (a free port the OS picks at each start), so the page's security headers, including the `Content-Security-Policy`, come from that server. `tauri.conf.json` keeps `csp: null` because Tauri's own CSP setting only covers pages Tauri serves itself, not this one.
+- The window loads the page from the app's own local server: at each start the app takes the first free port in 8787-8800 (the range the extension looks at), and only when all of them are busy does it use a port the OS picks, which the Data page then shows so it can be typed into the extension. The page's security headers, including the `Content-Security-Policy`, come from that server. `tauri.conf.json` keeps `csp: null` because Tauri's own CSP setting only covers pages Tauri serves itself, not this one.
 - Do NOT also run `wrapped track` in PowerShell while the app is open: samples would be written twice.
 - The folder with the database: see "Which database file is used" below. Autostart starts the app from Windows' own folder, so set `setx WRAPPED_DB "C:\full\path\wrapped.db"` once (then reopen PowerShell), otherwise the app may pick a different wrapped.db than the one you use now.
 
@@ -159,7 +168,7 @@ cd src-tauri
 cargo install tauri-cli --version "^2" --locked
 cargo tauri build
 ```
-Result: `src-tauri\target\release\wrapped-desktop.exe`, and installers in `src-tauri\target\release\bundle\` (msi and nsis). Run the installer once, then start "Universal Wrapped" from the Start menu. The app picks a free local port itself, so it cannot collide with another program and the window always shows the app's own server.
+Result: `src-tauri\target\release\wrapped-desktop.exe`, and installers in `src-tauri\target\release\bundle\` (msi and nsis). Run the installer once, then start "Universal Wrapped" from the Start menu. The app binds its own port (the first free one in 8787-8800), so it cannot collide with another program and the window always shows the app's own server.
 
 The installers and the exe are unsigned (no code-signing certificate). Windows SmartScreen shows "Windows protected your PC" the first time: click **More info**, then **Run anyway**. Some antivirus tools also flag unsigned installers that came from a browser download.
 
@@ -219,7 +228,7 @@ The app now opens on Stats (Wrapped is one click away; `#view=wrapped` in the ad
 
 ## Data page (no command line)
 
-In the desktop app, Stats > "Add data" opens the Data page: pick your Spotify export ZIP, a YouTube Takeout file (ZIP/JSON/HTML), sync GitHub by username (an optional token is used for that sync only and is never saved), or merge an older `wrapped.db`. Files are chosen with a file picker; drag-and-drop is not supported. The desktop app uses `wrapped.db` next to the exe if one exists, otherwise `%APPDATA%\UniversalWrapped\wrapped.db`, so `WRAPPED_DB` is not needed.
+In the desktop app, Stats > "Add data" opens the Data page: pick your Spotify export ZIP, a YouTube Takeout file (ZIP/JSON/HTML), sync GitHub by username (an optional token can be saved once, encrypted for this Windows account: see "Saving the token in the app"), or merge an older `wrapped.db`. Files are chosen with a file picker; drag-and-drop is not supported. The desktop app uses `wrapped.db` next to the exe if one exists, otherwise `%APPDATA%\UniversalWrapped\wrapped.db`, so `WRAPPED_DB` is not needed.
 
 ## Websites the extension reports
 
@@ -233,6 +242,8 @@ Each tracked site shows its own icon. The app asks that site for `/favicon.ico` 
 
 - Imports run in one transaction each and the database uses WAL, so a failed import leaves nothing half-written and the tracker keeps writing during an import.
 - The original Spotify/YouTube file you pick is copied to an `imports` folder next to `wrapped.db`, so it can be re-imported if parsing improves. The copy is made only after the import has worked: a file that failed to parse leaves nothing behind, so the folder holds only files that were actually read. Each copy carries the second and the nanosecond it was made, and a counter if that name is somehow taken, so two imports in the same second cannot replace each other. Copies do not expire on their own: they stay until you delete them, and "delete everything" on the Data page removes the whole folder along with the rows.
+- Imports have size limits a real export does not reach: a file picked on the Data page may be up to 2 GB, and a ZIP may unpack to at most 4 GB of history files. That unpacking limit counts the bytes actually written out, not the sizes the ZIP declares, and only `.json` and `.html` entries are unpacked at all, so a Takeout full of video files is not unpacked.
+- The GitHub token saved in the app is encrypted for this Windows account only (see "Saving the token in the app"); the environment variable the command line reads is never written anywhere.
 - Spotify: a play recorded by the tracker and then found in an export (same song, end times within 2 minutes) is counted once; the export row wins. A song on repeat (same track back to back) is stored as two listens when the player reports a playback position and it jumps back to the start; players that report no position give one long listen instead.
 - YouTube live capture: see "YouTube videos going forward" above for what is and is not recorded.
 - YouTube: ads and YouTube Music entries are left out. Titles are read in any language; HTML dates need an English month name ("Dec 4, 2026, 3:04:15 PM EET"), other languages are reported as unreadable. A zone name that is not recognised is read as this PC's time.

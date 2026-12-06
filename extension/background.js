@@ -5,6 +5,9 @@
 // The app records one minute per report, so a report once a minute is the resolution it uses.
 
 const PORTS = Array.from({ length: 14 }, (_, i) => 8787 + i); // 8787..8800
+// Exactly the range the app binds in (EXT_PORT_FIRST..EXT_PORT_LAST in dashboard.rs): it takes
+// the first free port there, and only when all 14 are busy does it sit outside the range, which is
+// when the number has to be typed on the options page.
 const MARKER = "universal-wrapped";
 const API = "/api/ext/visit";
 
