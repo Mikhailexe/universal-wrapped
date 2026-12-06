@@ -8,8 +8,8 @@
 //! cheap path (a handful of requests) is what keeps it inside that budget.
 
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU8, Ordering};
-use std::sync::Mutex;
-use std::time::Duration;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use rusqlite::OptionalExtension;
 
@@ -28,6 +28,12 @@ static MODE: AtomicU8 = AtomicU8::new(0);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static SPAWNED: AtomicBool = AtomicBool::new(false);
 static ERR: Mutex<String> = Mutex::new(String::new());
+/// Counts nudges. A wait compares it before and after, so a nudge that arrives between the decision
+/// to sleep and the sleep itself is never missed.
+static NUDGES: Mutex<u64> = Mutex::new(0);
+static WAKE: Condvar = Condvar::new();
+/// Set by a nudge: the next refresh runs even if the last one was moments ago.
+static FORCE: AtomicBool = AtomicBool::new(false);
 
 fn set_err(v: &str) {
     if let Ok(mut g) = ERR.lock() {
@@ -45,10 +51,60 @@ fn token(conn: &rusqlite::Connection) -> Option<String> {
     crate::secrets::load(conn).or_else(crate::github::env_token)
 }
 
-/// Called when the token is saved or forgotten: the next cycle runs immediately instead of waiting.
+/// Called when the token is saved or forgotten, or when the person asks for a refresh: the next
+/// cycle runs immediately instead of waiting out the interval, and it bypasses the scheduling check.
 pub fn nudge() {
     LAST_OK.store(0, Ordering::Relaxed);
     LAST_FULL.store(0, Ordering::Relaxed);
+    FORCE.store(true, Ordering::SeqCst);
+    if let Ok(mut n) = NUDGES.lock() {
+        *n += 1;
+        WAKE.notify_all();
+    }
+}
+
+/// True when a refresh is due. A forced refresh skips the schedule entirely: the person asked.
+fn due(now: i64, last_ok: i64, interval: i64, forced: bool) -> bool {
+    forced || last_ok == 0 || now >= last_ok + interval
+}
+
+/// Claims the one sync slot. False when a sync is already running, which is how two cycles are kept
+/// from running at once and doubling the requests and the writes.
+fn claim_sync_slot() -> bool {
+    !BUSY.swap(true, Ordering::SeqCst)
+}
+
+fn release_sync_slot() {
+    BUSY.store(false, Ordering::SeqCst);
+}
+
+/// Waits out the next cycle, and returns at once when a nudge arrives.
+fn wait_for_cycle(secs: i64) {
+    let deadline = Instant::now() + Duration::from_secs(secs.clamp(15, 3600) as u64);
+    let mut guard = match NUDGES.lock() {
+        Ok(g) => g,
+        Err(e) => e.into_inner(),
+    };
+    let start = *guard;
+    while *guard == start {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        let (g, timed_out) = match WAKE.wait_timeout(guard, left) {
+            Ok(v) => (v.0, v.1.timed_out()),
+            Err(e) => {
+                // A poisoned lock means a panic somewhere else: wait out the rest rather than spin.
+                drop(e.into_inner());
+                std::thread::sleep(left);
+                return;
+            }
+        };
+        guard = g;
+        if timed_out {
+            return;
+        }
+    }
 }
 
 /// How often the cheap refresh runs. The token decides, because the token is the budget.
@@ -86,7 +142,7 @@ pub fn spawn_once(db_path: &str) {
     let path = db_path.to_string();
     std::thread::spawn(move || loop {
         let wait = step(&path);
-        std::thread::sleep(Duration::from_secs(wait.clamp(15, 3600) as u64));
+        wait_for_cycle(wait);
     });
 }
 
@@ -127,13 +183,18 @@ pub fn step(db_path: &str) -> i64 {
         last_ok = last_manual;
         LAST_OK.store(last_ok, Ordering::Relaxed);
     }
-    if last_ok > 0 && now < last_ok + interval {
+    // A nudge asks for a refresh now, even if the last one was a moment ago.
+    let forced = FORCE.swap(false, Ordering::SeqCst);
+    if !due(now, last_ok, interval, forced) {
         return last_ok + interval - now;
+    }
+    if !claim_sync_slot() {
+        // One sync at a time: a second would double the requests and the writes.
+        return 5;
     }
 
     let full = LAST_FULL.load(Ordering::Relaxed) == 0
         || now - LAST_FULL.load(Ordering::Relaxed) >= FULL_EVERY_S;
-    BUSY.store(true, Ordering::Relaxed);
     let client = crate::github::Client::with_token(token);
     let outcome = if full {
         crate::github::sync(&conn, &client, Some(&username), 30, 30, 365).map(|_| {
@@ -142,7 +203,7 @@ pub fn step(db_path: &str) -> i64 {
     } else {
         crate::github::sync_light(&conn, &client, &username, LIGHT_COMMIT_REPOS, LIGHT_DAYS).map(|_| ())
     };
-    BUSY.store(false, Ordering::Relaxed);
+    release_sync_slot();
     match outcome {
         Ok(()) => {
             LAST_OK.store(now, Ordering::Relaxed);
@@ -163,6 +224,36 @@ pub fn step(db_path: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nudge_wakes_the_sleeping_worker() {
+        // Fifteen seconds is the shortest cycle there is, so a nudge that does not arrive fails the
+        // test in seconds instead of hanging the run.
+        let t = std::thread::spawn(|| wait_for_cycle(15));
+        std::thread::sleep(Duration::from_millis(150));
+        let start = Instant::now();
+        nudge();
+        t.join().unwrap();
+        assert!(start.elapsed() < Duration::from_secs(5), "the worker slept through the nudge");
+    }
+
+    #[test]
+    fn forced_refresh_bypasses_last_manual_sync() {
+        let now = 1_800_000_000;
+        assert!(!due(now, now - 60, 300, false), "a fresh sync is not due again yet");
+        assert!(due(now, now - 60, 300, true), "a nudge runs it now, whatever the schedule says");
+        assert!(due(now, now - 301, 300, false), "the normal interval still brings it round");
+        assert!(due(now, 0, 300, false), "nothing synced yet is always due");
+    }
+
+    #[test]
+    fn one_sync_at_a_time() {
+        assert!(claim_sync_slot(), "the first claim gets the slot");
+        assert!(!claim_sync_slot(), "a second cycle must not run at the same time");
+        release_sync_slot();
+        assert!(claim_sync_slot(), "the slot comes back when the sync ends");
+        release_sync_slot();
+    }
 
     #[test]
     fn the_token_decides_the_cadence() {
