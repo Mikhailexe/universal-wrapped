@@ -51,11 +51,17 @@ fn display_title(host: &str, url: &str, title: &str) -> String {
 /// browser media session is on YouTube even when the page title does not say so: the extension
 /// reports the tab that is in front, and its URL is the site itself.
 pub fn recent_host(conn: &Connection, now: i64, secs: i64) -> Option<String> {
+    recent_url(conn, now, secs).map(|(h, _)| h)
+}
+
+/// The host and the full URL the extension last reported. The path matters as much as the host: a
+/// YouTube Short lives under /shorts/, and that is the only way to know a Short is playing.
+pub fn recent_url(conn: &Connection, now: i64, secs: i64) -> Option<(String, String)> {
     let since = (now - secs) / 60;
     conn.query_row(
-        "SELECT host FROM web_visits WHERE minute >= ?1 ORDER BY minute DESC LIMIT 1",
+        "SELECT host, COALESCE(url, '') FROM web_visits WHERE minute >= ?1 ORDER BY minute DESC LIMIT 1",
         params![since],
-        |r| r.get::<_, String>(0),
+        |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
     )
     .ok()
 }

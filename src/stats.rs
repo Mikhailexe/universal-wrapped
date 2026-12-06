@@ -136,7 +136,7 @@ fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Resu
         }
         Source::Youtube => {
             let mut st = conn
-                .prepare("SELECT watched_at, title, channel, video_id FROM youtube_watches WHERE watched_at >= ?1 AND watched_at < ?2 ORDER BY watched_at")
+                .prepare("SELECT watched_at, title, channel, video_id FROM youtube_watches WHERE kind = 'video' AND watched_at >= ?1 AND watched_at < ?2 ORDER BY watched_at")
                 .map_err(e)?;
             let rows = st
                 .query_map(params![f, t], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, String>(3)?)))
@@ -527,7 +527,7 @@ pub fn stats_json(conn: &Connection, source: &str, period: &str) -> Result<Value
     let count = |sql: &str| -> i64 { conn.query_row(sql, params![rfc3339_utc(from_ts), rfc3339_utc(to_ts)], |r| r.get(0)).unwrap_or(0) };
     let other = json!({
         "spotify_ms": count(&format!("SELECT COALESCE(SUM(ms_played),0) FROM spotify_plays WHERE ended_at >= ?1 AND ended_at < ?2 AND ms_played >= {}", MIN_MS)),
-        "youtube_videos": count("SELECT COUNT(*) FROM youtube_watches WHERE watched_at >= ?1 AND watched_at < ?2"),
+        "youtube_videos": count("SELECT COUNT(*) FROM youtube_watches WHERE kind = 'video' AND watched_at >= ?1 AND watched_at < ?2"),
         "github_commits": count("SELECT COUNT(*) FROM github_commits WHERE committed_at >= ?1 AND committed_at < ?2"),
         "screen_secs": secs,
     });
@@ -597,7 +597,7 @@ fn recent_json(conn: &Connection, src: Source) -> Result<Vec<Value>, String> {
             }
         }
         Source::Youtube => {
-            let mut st = conn.prepare("SELECT watched_at, title, channel FROM youtube_watches ORDER BY watched_at DESC LIMIT 12").map_err(e)?;
+            let mut st = conn.prepare("SELECT watched_at, title, channel FROM youtube_watches WHERE kind = 'video' ORDER BY watched_at DESC LIMIT 12").map_err(e)?;
             for r in st.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?))).map_err(e)? {
                 let (at, t, c) = r.map_err(e)?;
                 if let Some(ts) = parse_utc(&at) {

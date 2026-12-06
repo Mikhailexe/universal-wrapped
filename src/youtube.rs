@@ -37,6 +37,8 @@ pub struct ImportStats {
     pub filtered: usize,
     /// YouTube Music plays: songs, not videos, and counted on their own.
     pub songs: usize,
+    /// Shorts: kept, and left out of every video number.
+    pub shorts: usize,
     /// HTML dates whose time zone name was not recognised and were read as this PC's local time.
     pub assumed_local: usize,
     pub first: Option<String>,
@@ -63,6 +65,9 @@ pub enum Kind {
     Video,
     /// A song on YouTube Music.
     Song,
+    /// A Short. He does not want them counted as videos anywhere, so they are stored under their own
+    /// kind and left out of every video number.
+    Short,
     /// An advertisement Google played at him.
     Ad,
     /// Real activity, but not a watch: a search, a channel he opened, a page he visited.
@@ -74,6 +79,7 @@ impl Kind {
         match self {
             Kind::Video => "video",
             Kind::Song => "song",
+            Kind::Short => "short",
             Kind::Ad => "ad",
             Kind::Activity => "activity",
         }
@@ -97,6 +103,12 @@ const ACTIVITY_VERBS: &[&str] = &[
 
 /// Words that mark a row as an advertisement rather than something he chose to watch.
 const AD_WORDS: &[&str] = &["from google ads", "google ads"];
+
+/// A Short, in either export: Google writes the watch as youtube.com/shorts/<id>, which is the one
+/// reliable signal and it survives every format.
+pub fn is_short_url(url: &str) -> bool {
+    url.contains("/shorts/")
+}
 
 /// An ad click leaves the row pointing at an advertising domain, not at a video.
 fn is_ad_url(url: &str) -> bool {
@@ -122,6 +134,9 @@ pub fn classify(raw_title: &str, url: &str, ad_marker: bool) -> Option<Kind> {
     if ACTIVITY_VERBS.iter().any(|v| lower.trim_start().starts_with(v)) {
         return Some(Kind::Activity);
     }
+    if is_short_url(url) {
+        return Some(Kind::Short);
+    }
     None
 }
 
@@ -134,6 +149,8 @@ enum Entry {
     Filtered,
     /// A song on YouTube Music: kept, and counted with the songs rather than the videos.
     Music(Watch),
+    /// A Short: kept, and left out of every video count.
+    Short(Watch),
     /// A row that is activity but not a watch: a search, a comment, a page visit.
     NotAWatch,
     Bad,
@@ -147,6 +164,15 @@ fn record_watch(conn: &Connection, stats: &mut ImportStats, w: Watch, kind: Kind
     }
     if kind == Kind::Song {
         stats.songs += 1;
+    }
+    if kind == Kind::Short {
+        stats.shorts += 1;
+        // An older build stored this same Short as a video, under a made-up id. Re-importing the
+        // file marks it properly by replacing that row, so the old count corrects itself.
+        let _ = conn.execute(
+            "DELETE FROM youtube_watches WHERE watched_at = ?1 AND title = ?2 AND kind = 'video'",
+            params![w.watched_at, w.title],
+        );
     }
     // The tracker may already have recorded this watch from the media session. The import is the
     // more exact record, so the live row goes, the same rule Spotify uses.
@@ -202,6 +228,7 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
         source: String::new(),
         filtered: 0,
         songs: 0,
+        shorts: 0,
         assumed_local: 0,
         first: None,
         last: None,
@@ -260,6 +287,7 @@ pub fn import_path(conn: &Connection, path: &str) -> Result<ImportStats, String>
                 Entry::Filtered => stats.filtered += 1,
                 Entry::Ok(w) => record_watch(conn, &mut stats, w.clone(), Kind::Video)?,
                 Entry::Music(w) => record_watch(conn, &mut stats, w.clone(), Kind::Song)?,
+                Entry::Short(w) => record_watch(conn, &mut stats, w.clone(), Kind::Short)?,
                 Entry::Unlinked(w) => {
                     // Counted as a watch, and also named on its own, because a thousand of them in
                     // one export is worth knowing about and is not a failure.
@@ -283,6 +311,7 @@ pub struct Reclass {
     pub songs: usize,
     pub ads: usize,
     pub activity: usize,
+    pub shorts: usize,
     /// Plays that were filed under "other media" and belonged with the videos.
     pub moved_from_other: usize,
 }
@@ -293,20 +322,27 @@ pub struct Reclass {
 /// with searches and ads becomes honest again without asking anyone to re-import.
 pub fn reclassify(conn: &Connection) -> Result<Reclass, String> {
     let e = |x: rusqlite::Error| x.to_string();
-    let rows: Vec<(String, String, String)> = conn
-        .prepare("SELECT video_id, watched_at, title FROM youtube_watches")
+    let rows: Vec<(String, String, String, String)> = conn
+        .prepare("SELECT video_id, watched_at, title, kind FROM youtube_watches")
         .map_err(e)?
-        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
         .map_err(e)?
         .collect::<Result<_, _>>()
         .map_err(e)?;
-    let mut out = Reclass { scanned: rows.len(), videos: 0, songs: 0, ads: 0, activity: 0, moved_from_other: 0 };
+    let mut out =
+        Reclass { scanned: rows.len(), videos: 0, songs: 0, ads: 0, activity: 0, shorts: 0, moved_from_other: 0 };
     let tx = conn.unchecked_transaction().map_err(e)?;
     {
         let mut stmt = tx
             .prepare("UPDATE youtube_watches SET kind = ?1 WHERE video_id = ?2 AND watched_at = ?3")
             .map_err(e)?;
-        for (id, at, title) in rows {
+        for (id, at, title, current) in rows {
+            // A Short carries no trace in its stored title, so a row already known to be one keeps
+            // its kind: this pass must never turn it back into a video.
+            if current == "short" {
+                out.shorts += 1;
+                continue;
+            }
             let kind = match classify(&title, "", false) {
                 Some(Kind::Ad) => Kind::Ad,
                 Some(Kind::Activity) => Kind::Activity,
@@ -316,6 +352,7 @@ pub fn reclassify(conn: &Connection) -> Result<Reclass, String> {
             match kind {
                 Kind::Video => out.videos += 1,
                 Kind::Song => out.songs += 1,
+                Kind::Short => out.shorts += 1,
                 Kind::Ad => out.ads += 1,
                 Kind::Activity => out.activity += 1,
             }
@@ -567,11 +604,12 @@ fn parse_json_item(item: &Value) -> Entry {
     });
     // The row's own verb decides, exactly as it does on the HTML path. This is what was missing:
     // every row with a time used to become a video.
-    match classify(raw, url, ad_marker) {
+    let short = match classify(raw, url, ad_marker) {
         Some(Kind::Ad) => return Entry::Filtered,
-        Some(_) => return Entry::NotAWatch,
-        None => {}
-    }
+        Some(Kind::Activity) => return Entry::NotAWatch,
+        Some(Kind::Short) => true,
+        _ => false,
+    };
     let raw_title = strip_watch_prefix(raw);
     // Only a missing or unreadable time makes a row unreadable. Everything else Google ships is
     // still a watch: a removed video has no link, and a video Google has lost the title of carries
@@ -605,7 +643,9 @@ fn parse_json_item(item: &Value) -> Entry {
         channel,
         tz_assumed: false,
     };
-    if is_music {
+    if short {
+        Entry::Short(w)
+    } else if is_music {
         Entry::Music(w)
     } else {
         Entry::Ok(w)
@@ -627,7 +667,7 @@ fn parse_html(text: &str) -> (Vec<Entry>, Option<String>) {
             rest = &rest[pos + "outer-cell".len()..];
             let end = rest.find("outer-cell").unwrap_or(rest.len());
             let cell = &rest[..end];
-            let e = parse_html_cell(cell);
+            let e = parse_html_cell(cell, true);
             if matches!(e, Entry::Bad) && example.is_none() {
                 example = Some(trunc(strip_tags(cell).trim(), 90));
             }
@@ -648,7 +688,7 @@ fn parse_html(text: &str) -> (Vec<Entry>, Option<String>) {
         // End of this history cell.
         let cell_end = rest[pos..].find("</div>").map(|e| pos + e).unwrap_or(rest.len());
         let cell = &rest[block_start..cell_end];
-        let e = parse_html_cell(cell);
+        let e = parse_html_cell(cell, false);
         if matches!(e, Entry::Bad) && example.is_none() {
             example = Some(trunc(strip_tags(cell).trim(), 90));
         }
@@ -658,7 +698,11 @@ fn parse_html(text: &str) -> (Vec<Entry>, Option<String>) {
     (out, example)
 }
 
-fn parse_html_cell(cell: &str) -> Entry {
+/// `strict` is set for the My Activity markup, where every row opens with a verb ("Watched a
+/// video", "Searched for ...", "Viewed ..."). There a row that does not say it watched something is
+/// not a watch even if it carries a video link, because a search carries one too. The older, plainer
+/// markup has no verb at all, so it is read without that requirement.
+fn parse_html_cell(cell: &str, strict: bool) -> Entry {
     // The caption block ("Products:", "Why is this here?") is furniture and carries its own links,
     // so the row body stops before it.
     let body = cell.split("mdl-typography--caption").next().unwrap_or(cell);
@@ -673,8 +717,10 @@ fn parse_html_cell(cell: &str) -> Entry {
     let watched_action = WATCH_PREFIXES.iter().any(|p| first_line.starts_with(p))
         || first_line.to_lowercase().starts_with("watched");
     let is_search = matches!(classify(first_line, "", is_ad), Some(Kind::Activity));
-    let has_watch_link = links.iter().any(|(h, _)| h.contains("watch?v=") || h.contains("youtu.be/"));
-    if !has_watch_link || is_search {
+    let has_watch_link = links
+        .iter()
+        .any(|(h, _)| h.contains("watch?v=") || h.contains("youtu.be/") || h.contains("/shorts/"));
+    if !has_watch_link || is_search || (strict && !watched_action) {
         let text = row_text;
         if is_ad {
             return Entry::Filtered;
@@ -740,7 +786,13 @@ fn parse_html_cell_inner(cell: &str) -> Option<Entry> {
         channel: decode_entities(&channel),
         tz_assumed,
     };
-    Some(if is_music { Entry::Music(w) } else { Entry::Ok(w) })
+    if is_short_url(video_url) {
+        Some(Entry::Short(w))
+    } else if is_music {
+        Some(Entry::Music(w))
+    } else {
+        Some(Entry::Ok(w))
+    }
 }
 
 /// All (href, inner text) links in a fragment.
@@ -776,6 +828,15 @@ fn synthetic_id(title: &str, time: &str) -> String {
 }
 
 fn video_id_from_url(url: &str) -> Option<String> {
+    if let Some(pos) = url.find("/shorts/") {
+        let id: String = url[pos + 8..]
+            .chars()
+            .take_while(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+            .collect();
+        if !id.is_empty() {
+            return Some(id);
+        }
+    }
     let pos = url.find("watch?v=")?;
     let id: String = url[pos + 8..]
         .chars()
@@ -1051,7 +1112,9 @@ mod tests {
         assert_eq!(stats.files, 1);
         // Rick Astley, Fireship, the Arabic-titled one, and the removed video that has no URL:
         // that last one is still something he watched, so it is kept under a synthetic id.
-        assert_eq!(stats.inserted, 4);
+        // Three videos, the removed video that has no URL, and the YouTube Music entry, which is
+        // kept now that it is a song rather than dropped.
+        assert_eq!(stats.inserted, 5);
         assert_eq!(stats.skipped_bad, 0);
         // The ad is left out, and the YouTube Music entry is kept as a song rather than a video.
         assert_eq!(stats.filtered, 1);
@@ -1294,5 +1357,34 @@ mod tests {
         assert_eq!(videos, 2, "the real video and the one moved out of other media");
         let left: i64 = conn.query_row("SELECT COUNT(*) FROM other_media", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0, "nothing YouTube stays in other media");
+    }
+
+    /// Shorts do not count. The signal is the URL in the export, which is the same in both formats.
+    #[test]
+    fn a_short_is_stored_apart_and_never_counted_as_a_video() {
+        let dir = std::env::temp_dir().join(format!("wrapped-shorts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = dir.join("shorts.db");
+        let _ = std::fs::remove_file(&db);
+        let dbp = db.to_string_lossy().to_string();
+        let conn = crate::db::open_with_busy(&dbp, std::time::Duration::from_millis(50)).unwrap();
+        let file = dir.join("watch-history.html");
+        let html = r#"<html><body>
+<div class="outer-cell"><div class="content-cell">Watched a video<br><a href="https://www.youtube.com/watch?v=longvideo1">A long video</a><br><a href="https://www.youtube.com/channel/c1">Chan</a><br>Dec 1, 2026, 6:04:15 PM EET</div></div>
+<div class="outer-cell"><div class="content-cell">Watched a video<br><a href="https://www.youtube.com/shorts/shortid1">A short</a><br><a href="https://www.youtube.com/channel/c2">Chan</a><br>Dec 1, 2026, 6:05:15 PM EET</div></div>
+</body></html>"#;
+        std::fs::write(&file, html).unwrap();
+        let st = import_path(&conn, file.to_str().unwrap()).unwrap();
+        assert_eq!(st.inserted, 2, "both rows are kept");
+        assert_eq!(st.shorts, 1, "one of them is a Short");
+        let videos: i64 = conn
+            .query_row("SELECT COUNT(*) FROM youtube_watches WHERE kind = 'video'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(videos, 1, "the Short is not a video");
+        let shorts: i64 = conn
+            .query_row("SELECT COUNT(*) FROM youtube_watches WHERE kind = 'short'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(shorts, 1);
+        let _ = std::fs::remove_file(&db);
     }
 }

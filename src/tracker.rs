@@ -364,8 +364,9 @@ pub fn run(db_path: &str, interval: u64, music: bool, quiet: bool) -> Result<(),
             // The site the extension last saw in front, if it reported in the last couple of
             // minutes. A browser's media session carries the page title, and not every YouTube page
             // says "YouTube" in it; the extension reports the URL itself.
-            let front_host = crate::sites::recent_host(&conn, ts, 150);
-            match nowplaying::read_media_with(front_host.as_deref()) {
+            let front = crate::sites::recent_url(&conn, ts, 150);
+            let front_url = front.as_ref().map(|(_, u)| u.clone());
+            match nowplaying::read_media_with(front_url.as_deref()) {
                 Ok(snap) => {
                     set_err(&MUSIC_ERR, "");
                     media_playing = snap.as_ref().map_or(false, |s| s.playing);

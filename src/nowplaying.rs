@@ -162,7 +162,13 @@ pub fn store(conn: &Connection, w: &Write) -> rusqlite::Result<()> {
         }
         // A YouTube Music session is a song, not a video: the YouTube page shows it in its songs
         // section and the video counts leave it out.
-        let kind = if is_youtube_music_title(&w.play.track) { "song" } else { "video" };
+        let kind = if is_youtube_music_title(&w.play.track) {
+            "song"
+        } else if FRONT_IS_SHORT.load(std::sync::atomic::Ordering::Relaxed) {
+            "short"
+        } else {
+            "video"
+        };
         conn.execute(
             "INSERT OR REPLACE INTO youtube_watches (video_id, watched_at, title, channel, week, source, kind)
              VALUES (?1, ?2, ?3, ?4, ?5, 'live', ?6)",
@@ -244,13 +250,7 @@ pub fn session_source_with(id: &str, title: &str, front_host: Option<&str>) -> O
     }
     // A browser session whose page title says nothing, while the extension reports that the tab in
     // front is YouTube: the site itself is the signal, and it needs no foreground window.
-    if is_browser(&id)
-        && front_host.map_or(false, |h| {
-            h.eq_ignore_ascii_case("youtube.com")
-                || h.eq_ignore_ascii_case("music.youtube.com")
-                || h.eq_ignore_ascii_case("m.youtube.com")
-        })
-    {
+    if is_browser(&id) && front_host.map_or(false, |f| f.to_lowercase().contains("youtube.com")) {
         return Some("youtube");
     }
     // Everything else that reports a session — another site in a browser, or a player of its own
@@ -266,6 +266,10 @@ pub fn is_youtube_title(title: &str) -> bool {
     // anywhere (a tab that adds the channel name, the Arabic word) is still YouTube.
     t.contains("youtube") || t.contains("يوتيوب")
 }
+
+/// True while the tab the extension last reported is a Short. A media session carries no such hint,
+/// and he does not want Shorts counted as videos, so the URL is the only honest source.
+static FRONT_IS_SHORT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 /// A song on YouTube Music. It is kept, and it is not a video: the YouTube page shows it in its own
 /// songs section instead of counting it among the videos.
@@ -294,6 +298,12 @@ pub fn read_media() -> Result<Option<Snapshot>, String> {
 /// Reads the playing session, with the site the extension last saw in front as extra evidence.
 #[cfg(windows)]
 pub fn read_media_with(front_host: Option<&str>) -> Result<Option<Snapshot>, String> {
+    // The extension reports the tab in front; a Short is a URL under /shorts/ and nothing in the
+    // media session says so.
+    FRONT_IS_SHORT.store(
+        front_host.map_or(false, |f| f.contains("/shorts/")),
+        std::sync::atomic::Ordering::Relaxed,
+    );
     use windows::Media::Control::{
         GlobalSystemMediaTransportControlsSessionManager as Mgr,
         GlobalSystemMediaTransportControlsSessionPlaybackStatus as Status,
