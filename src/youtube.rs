@@ -714,8 +714,12 @@ fn parse_html_cell(cell: &str, strict: bool) -> Entry {
     // The row's own verb decides, through the same classifier the JSON path uses, so a translated
     // export ("شاهدت", "بحثت عن") is read the same way as an English one.
     let first_line = row_text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("");
+    // His own export puts the title first and the verb on the next line ("Watched at 17:12"), so the
+    // whole row is checked, not only its first line.
     let watched_action = WATCH_PREFIXES.iter().any(|p| first_line.starts_with(p))
-        || first_line.to_lowercase().starts_with("watched");
+        || first_line.to_lowercase().starts_with("watched")
+        || row_text.contains("Watched")
+        || row_text.contains("شاهدت");
     let is_search = matches!(classify(first_line, "", is_ad), Some(Kind::Activity));
     let has_watch_link = links
         .iter()
@@ -1261,19 +1265,19 @@ mod tests {
         let d = parse_takeout_date("3 Dec 2026, 19:12:46 EET").expect("day-first date must parse");
         assert_eq!(d.0, "2026-12-03T17:12:46Z");
         let cell = "<a href=\"https://www.youtube.com/watch?v=j7TR6neScMg\">عنوان</a><br>Watched at 17:12<br>3 Dec 2026, 19:12:46 EET<br></div>";
-        match parse_html_cell(cell) {
+        match parse_html_cell(cell, true) {
             Entry::Ok(w) => assert_eq!(w.watched_at, "2026-12-03T17:12:46Z"),
             _ => panic!("his watch row must be kept"),
         }
         // A search that happens to carry a video link is a search, not a watch.
         let search = "Searched for <a href=\"https://youtu.be/n_2RhCnfxDE\">n_2RhCnfxDE</a><br>5 Dec 2026, 12:33:17 EET<br></div>";
-        match parse_html_cell(search) {
+        match parse_html_cell(search, true) {
             Entry::NotAWatch => {}
             _ => panic!("a search row must not be counted as a watch"),
         }
         // A watch whose video has no link left is still a watch.
         let gone = "Watched<br>Watched at 17:12<br>3 Dec 2026, 19:12:46 EET<br></div>";
-        match parse_html_cell(gone) {
+        match parse_html_cell(gone, true) {
             Entry::Unlinked(w) => assert_eq!(w.watched_at, "2026-12-03T17:12:46Z"),
             _ => panic!("a watch with no link must be kept"),
         }
