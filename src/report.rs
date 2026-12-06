@@ -13,7 +13,7 @@ pub fn top_apps(
     limit: usize,
 ) -> rusqlite::Result<Vec<(String, i64)>> {
     let mut stmt = conn.prepare(
-        "SELECT ts, app FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id",
+        "SELECT ts, app, secs FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id",
     )?;
     // Raw keys become the names people read, and two keys that name the same app add up
     // (an exe and its package identity are one app to the person using it).
@@ -21,11 +21,11 @@ pub fn top_apps(
     let mut cache: HashMap<String, String> = HashMap::new();
     // Streamed: only the previous row is held, not the whole table (hundreds of thousands of rows).
     let mut totals: HashMap<String, i64> = HashMap::new();
-    let mut prev: Option<(i64, String)> = None;
+    let mut prev: Option<(i64, String, Option<i64>)> = None;
     let mut rows = stmt.query(params![from_ts, to_ts])?;
     while let Some(r) = rows.next()? {
-        let (ts, app): (i64, String) = (r.get(0)?, r.get(1)?);
-        if let Some((pts, papp)) = prev.take() {
+        let (ts, app, secs): (i64, String, Option<i64>) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        if let Some((pts, papp, psecs)) = prev.take() {
             let name = match cache.get(&papp) {
                 Some(n) => n.clone(),
                 None => {
@@ -34,13 +34,20 @@ pub fn top_apps(
                     n
                 }
             };
-            *totals.entry(name).or_insert(0) += (ts - pts).min(max_gap).max(0);
+            // A row that carries its own length is counted at that length: an imported stretch of
+            // ten minutes is ten minutes, not the 30-second cap. A row without one came from the
+            // tracker, whose length is the gap to the next sample.
+            let w = match psecs {
+                Some(s) => s,
+                None => (ts - pts).min(max_gap),
+            };
+            *totals.entry(name).or_insert(0) += w.max(0);
         }
-        prev = Some((ts, app));
+        prev = Some((ts, app, secs));
     }
-    if let Some((_, papp)) = prev {
+    if let Some((_, papp, psecs)) = prev {
         let name = crate::appnames::name_for(&names, &papp);
-        *totals.entry(name).or_insert(0) += max_gap.max(0);
+        *totals.entry(name).or_insert(0) += psecs.unwrap_or(max_gap).max(0);
     }
     let mut v: Vec<(String, i64)> = totals.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));

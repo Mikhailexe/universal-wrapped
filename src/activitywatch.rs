@@ -78,15 +78,90 @@ fn parse_ts(s: &str) -> Option<i64> {
 /// One stretch of time that ActivityWatch recorded.
 struct Ev {
     from: i64,
-    to: i64,
+    /// How many seconds this row is worth, after overlaps and time away are taken out.
+    secs: i64,
     app: String,
     title: String,
+}
+
+/// Percent-encodes a path segment. A bucket id carries the hostname and a timestamp, and a hostname
+/// can hold characters a URL path cannot (`%`, spaces, `#`, `?`), which used to build a request the
+/// server answered with something else, or nothing.
+fn enc(part: &str) -> String {
+    let mut out = String::with_capacity(part.len());
+    for b in part.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
+            _ => out.push_str(&format!("%{:02X}", b)),
+        }
+    }
+    out
+}
+
+/// Sorted, non-overlapping stretches.
+fn merged(mut v: Vec<(i64, i64)>) -> Vec<(i64, i64)> {
+    v.retain(|&(a, b)| b > a);
+    v.sort_unstable();
+    let mut out: Vec<(i64, i64)> = Vec::with_capacity(v.len());
+    for (a, b) in v {
+        match out.last_mut() {
+            Some(last) if a <= last.1 => last.1 = last.1.max(b),
+            _ => out.push((a, b)),
+        }
+    }
+    out
+}
+
+/// Adds a stretch to a sorted, merged list. Events arrive earliest first, so only the tail can
+/// overlap and the list stays merged without being rebuilt each time.
+fn add_taken(taken: &mut Vec<(i64, i64)>, a: i64, b: i64) {
+    match taken.last_mut() {
+        Some(last) if a <= last.1 => last.1 = last.1.max(b),
+        _ => taken.push((a, b)),
+    }
+}
+
+/// The part of `from..to` that `taken` (sorted and merged) does not already cover: where the first
+/// free second is, and how many free seconds there are in all. This is what makes two buckets that
+/// describe the same minute count as one minute.
+fn free_part(from: i64, to: i64, taken: &[(i64, i64)]) -> (Option<i64>, i64) {
+    if to <= from {
+        return (None, 0);
+    }
+    let mut cur = from;
+    let mut first: Option<i64> = None;
+    let mut total = 0;
+    let mut i = taken.partition_point(|&(_, b)| b <= from);
+    while i < taken.len() && taken[i].0 < to {
+        let (a, b) = taken[i];
+        if a > cur {
+            let end = a.min(to);
+            if end > cur {
+                if first.is_none() {
+                    first = Some(cur);
+                }
+                total += end - cur;
+            }
+        }
+        cur = cur.max(b);
+        if cur >= to {
+            break;
+        }
+        i += 1;
+    }
+    if cur < to {
+        if first.is_none() {
+            first = Some(cur);
+        }
+        total += to - cur;
+    }
+    (first, total)
 }
 
 fn events(base: &str, bucket: &str, since: i64, until: i64) -> Result<Vec<(i64, i64, Value)>, String> {
     let path = format!(
         "/api/0/buckets/{}/events?start={}&end={}&limit=-1",
-        bucket,
+        enc(bucket),
         iso(since),
         iso(until)
     );
@@ -120,35 +195,54 @@ pub fn import(conn: &Connection, base: &str, days: i64) -> Result<Value, String>
     }
 
     // Away stretches, so a window left open while he was out is not counted as time in front of it.
+    // They go into the taken list first, which is what turns the check from every event against
+    // every stretch into one walk down a sorted list.
     let mut away: Vec<(i64, i64)> = Vec::new();
     for b in st["afk_buckets"].as_array().cloned().unwrap_or_default() {
         let Some(id) = b.as_str() else { continue };
         for (from, dur, data) in events(base, id, since, until)? {
             if data.get("status").and_then(|s| s.as_str()) == Some("afk") {
-                away.push((from, from + dur));
+                away.push((from.max(since), (from + dur).min(until)));
             }
         }
     }
+    let away = merged(away);
+    let away_count = away.len();
 
-    let mut rows: Vec<Ev> = Vec::new();
+    // Every window event from every bucket, clipped to the range and to where our own tracker
+    // starts. Several buckets can describe the same minute, so the list is sorted before anything
+    // is credited.
+    let mut raw: Vec<(i64, i64, String, String)> = Vec::new();
     for b in st["window_buckets"].as_array().cloned().unwrap_or_default() {
         let Some(id) = b.as_str() else { continue };
         for (from, dur, data) in events(base, id, since, until)? {
-            // Anything at or after our own first sample is ours to count, not ActivityWatch's.
-            if dur <= 0 || from >= until {
-                continue;
-            }
-            let mid = from + dur / 2;
-            if away.iter().any(|(a, z)| mid >= *a && mid < *z) {
+            let a = from.max(since);
+            let z = (from + dur).min(until);
+            if z <= a {
                 continue;
             }
             let app = data.get("app").and_then(|a| a.as_str()).unwrap_or("").trim().to_string();
-            let title = data.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string();
             if app.is_empty() {
                 continue;
             }
-            rows.push(Ev { from, to: (from + dur).min(until), app, title });
+            let title = data.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string();
+            raw.push((a, z, app, title));
         }
+    }
+    raw.sort_by_key(|e| (e.0, e.1));
+
+    // Earliest first, so each event is credited only the seconds nothing before it already covered:
+    // two buckets describing the same minute are one minute, not two, and the time he was away is
+    // already taken.
+    let mut taken = away.clone();
+    let mut rows: Vec<Ev> = Vec::new();
+    for (a, z, app, title) in raw {
+        let (first, secs) = free_part(a, z, &taken);
+        if secs <= 0 {
+            continue;
+        }
+        add_taken(&mut taken, a, z);
+        rows.push(Ev { from: first.unwrap_or(a), secs, app, title });
     }
     rows.sort_by_key(|e| e.from);
 
@@ -157,21 +251,23 @@ pub fn import(conn: &Connection, base: &str, days: i64) -> Result<Value, String>
     tx.execute("DELETE FROM samples WHERE source = 'activitywatch' AND ts >= ?1 AND ts < ?2", params![since, until])
         .map_err(|e| e.to_string())?;
     let mut written = 0usize;
+    let mut credited = 0i64;
     let mut first = 0i64;
     let mut last = 0i64;
     let mut per_app: HashMap<String, i64> = HashMap::new();
     for e in &rows {
         tx.execute(
-            "INSERT INTO samples (ts, app, title, source) VALUES (?1, ?2, ?3, 'activitywatch')",
-            params![e.from, e.app, e.title],
+            "INSERT INTO samples (ts, app, title, source, secs) VALUES (?1, ?2, ?3, 'activitywatch', ?4)",
+            params![e.from, e.app, e.title, e.secs],
         )
         .map_err(|err| err.to_string())?;
         written += 1;
+        credited += e.secs;
         if first == 0 {
             first = e.from;
         }
-        last = e.to;
-        *per_app.entry(e.app.clone()).or_insert(0) += e.to - e.from;
+        last = last.max(e.from + e.secs);
+        *per_app.entry(e.app.clone()).or_insert(0) += e.secs;
     }
     tx.commit().map_err(|e| e.to_string())?;
 
@@ -181,11 +277,18 @@ pub fn import(conn: &Connection, base: &str, days: i64) -> Result<Value, String>
     Ok(json!({
         "ok": true,
         "written": written,
+        // The same seconds the statistics credit, so the card and the page cannot disagree.
+        "secs": credited,
         "from": first,
         "to": last,
-        "away_skipped": away.len(),
+        "away_skipped": away_count,
         "top": top.iter().map(|(a, s)| json!({"app": a, "secs": s})).collect::<Vec<_>>(),
-        "message": format!("{} window changes imported, {} stretches away skipped.", written, away.len()),
+        "message": format!(
+            "{} window changes imported ({}), {} stretches away skipped.",
+            written,
+            crate::report::fmt_duration(credited),
+            away_count
+        ),
     }))
 }
 
@@ -208,9 +311,19 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
-    /// A tiny stand-in for the ActivityWatch server: buckets, away stretches, two window events
-    /// (one of them while he was away), and the info call.
-    fn fake_aw() -> String {
+    /// The events the app reads by default: three window events, one of them while he was away.
+    const WINDOW_EVENTS: &str = r##"[
+      {"timestamp":"2026-11-01T09:00:00+00:00","duration":60.0,"data":{"app":"Code","title":"a.rs"}},
+      {"timestamp":"2026-11-01T09:01:00+00:00","duration":60.0,"data":{"app":"chrome","title":"docs"}},
+      {"timestamp":"2026-11-01T09:02:00+00:00","duration":60.0,"data":{"app":"Slack","title":"#general"}}
+    ]"##;
+    const AWAY_EVENTS: &str = r#"[
+      {"timestamp":"2026-11-01T09:01:30+00:00","duration":60.0,"data":{"status":"afk"}},
+      {"timestamp":"2026-11-01T09:03:00+00:00","duration":30.0,"data":{"status":"not-afk"}}
+    ]"#;
+
+    /// A tiny stand-in for the ActivityWatch server, with the events a test asks for.
+    fn aw_with(window: &'static str, away: &'static str) -> String {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -222,19 +335,10 @@ mod tests {
                 let mut buf = [0u8; 4096];
                 let n = s.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
-                let body = if req.contains("/api/0/buckets/aw-watcher-window_host") {
-                    // 10 minutes apart, well before our own tracker's first sample.
-                    r##"[
-                      {"timestamp":"2026-11-01T09:00:00+00:00","duration":60.0,"data":{"app":"Code","title":"a.rs"}},
-                      {"timestamp":"2026-11-01T09:01:00+00:00","duration":60.0,"data":{"app":"chrome","title":"docs"}},
-                      {"timestamp":"2026-11-01T09:02:00+00:00","duration":60.0,"data":{"app":"Slack","title":"#general"}}
-                    ]"##
-                } else if req.contains("/api/0/buckets/aw-watcher-afk_host") {
-                    // 09:01:30 to 09:02:30 he was away: the chrome and Slack events fall in it.
-                    r#"[
-                      {"timestamp":"2026-11-01T09:01:30+00:00","duration":60.0,"data":{"status":"afk"}},
-                      {"timestamp":"2026-11-01T09:03:00+00:00","duration":30.0,"data":{"status":"not-afk"}}
-                    ]"#
+                let body = if req.contains("/api/0/buckets/aw-watcher-window_host/events") {
+                    window
+                } else if req.contains("/api/0/buckets/aw-watcher-afk_host/events") {
+                    away
                 } else if req.contains("/api/0/buckets/") {
                     r#"{"aw-watcher-window_host":{"type":"currentwindow"},"aw-watcher-afk_host":{"type":"afkstatus"}}"#
                 } else {
@@ -251,6 +355,25 @@ mod tests {
         format!("http://127.0.0.1:{}", port)
     }
 
+    fn fake_aw() -> String {
+        aw_with(WINDOW_EVENTS, AWAY_EVENTS)
+    }
+
+    fn db() -> Connection {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::init(&c).unwrap();
+        c
+    }
+
+    /// The screen-time total the page and the wrapped slides read.
+    fn screen_total(c: &Connection) -> i64 {
+        crate::report::top_apps(c, 0, 1_900_000_000, 30, usize::MAX)
+            .unwrap()
+            .iter()
+            .map(|(_, s)| *s)
+            .sum()
+    }
+
     #[test]
     fn reads_buckets_and_skips_time_away() {
         let base = fake_aw();
@@ -259,29 +382,95 @@ mod tests {
         assert_eq!(st["version"], "0.13.2");
         assert_eq!(st["window_buckets"].as_array().unwrap().len(), 1);
 
-        let c = Connection::open_in_memory().unwrap();
-        crate::db::init(&c).unwrap();
+        let c = db();
         // Our own tracker starts later, so the whole ActivityWatch range is fair game.
         crate::db::insert_sample(&c, 1_800_000_000, "live.exe", "").unwrap();
         let out = import(&c, &base, 400).unwrap();
-        // The chrome event sits in the middle of the away stretch and is dropped. The Slack one starts
-        // as he comes back, so it counts: half a minute in front of a window is still in front of it.
-        assert_eq!(out["written"], 2, "{}", out);
+        // He was away from 09:01:30 to 09:02:30. The chrome event keeps the half minute before he
+        // left, and the Slack event keeps the half minute after he came back: time in front of a
+        // window is counted up to the second, not dropped or rounded.
+        assert_eq!(out["written"], 3, "{}", out);
         assert_eq!(out["away_skipped"], 1);
-        let apps: Vec<String> = c
-            .prepare("SELECT app FROM samples WHERE source='activitywatch' ORDER BY ts")
+        assert_eq!(out["secs"], 120, "{}", out);
+        let rows: Vec<(String, i64)> = c
+            .prepare("SELECT app, secs FROM samples WHERE source='activitywatch' ORDER BY ts")
             .unwrap()
-            .query_map([], |r| r.get::<_, String>(0))
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
             .unwrap()
             .map(|r| r.unwrap())
             .collect();
-        assert_eq!(apps, vec!["Code".to_string(), "Slack".to_string()]);
+        assert_eq!(
+            rows,
+            vec![("Code".to_string(), 60), ("chrome".to_string(), 30), ("Slack".to_string(), 30)]
+        );
         // Importing again does not double it.
         import(&c, &base, 400).unwrap();
         let n: i64 = c.query_row("SELECT COUNT(*) FROM samples WHERE source='activitywatch'", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 2);
+        assert_eq!(n, 3);
         let s = summary(&c);
-        assert_eq!(s["rows"], 2);
+        assert_eq!(s["rows"], 3);
+    }
+
+    #[test]
+    fn activitywatch_long_event_preserves_duration() {
+        let base = aw_with(
+            r#"[{"timestamp":"2026-11-01T09:00:00+00:00","duration":600.0,"data":{"app":"Code","title":"a.rs"}}]"#,
+            r#"[]"#,
+        );
+        let c = db();
+        let out = import(&c, &base, 400).unwrap();
+        assert_eq!(out["written"], 1, "{}", out);
+        // Ten minutes in front of one window used to arrive as one 30-second sample.
+        assert_eq!(out["secs"], 600, "{}", out);
+        assert_eq!(screen_total(&c), 600);
+    }
+
+    #[test]
+    fn activitywatch_overlapping_events_do_not_double_count() {
+        let base = aw_with(
+            r#"[{"timestamp":"2026-11-01T09:00:00+00:00","duration":300.0,"data":{"app":"Code","title":"a"}},
+                {"timestamp":"2026-11-01T09:02:00+00:00","duration":300.0,"data":{"app":"Code","title":"b"}}]"#,
+            r#"[]"#,
+        );
+        let c = db();
+        let out = import(&c, &base, 400).unwrap();
+        // 09:00-09:05 and 09:02-09:07: the union is seven minutes, not ten.
+        assert_eq!(out["secs"], 420, "{}", out);
+        assert_eq!(screen_total(&c), 420);
+    }
+
+    #[test]
+    fn activitywatch_away_intervals_are_excluded() {
+        let base = aw_with(
+            r#"[{"timestamp":"2026-11-01T09:00:00+00:00","duration":600.0,"data":{"app":"Code","title":"a"}}]"#,
+            r#"[{"timestamp":"2026-11-01T09:03:00+00:00","duration":120.0,"data":{"status":"afk"}}]"#,
+        );
+        let c = db();
+        let out = import(&c, &base, 400).unwrap();
+        assert_eq!(out["secs"], 480, "{}", out);
+        assert_eq!(screen_total(&c), 480);
+    }
+
+    #[test]
+    fn activitywatch_import_summary_matches_statistics() {
+        let base = fake_aw();
+        let c = db();
+        let out = import(&c, &base, 400).unwrap();
+        assert_eq!(
+            out["secs"].as_i64().unwrap(),
+            screen_total(&c),
+            "the card and the page have to credit the same seconds: {}",
+            out
+        );
+    }
+
+    #[test]
+    fn activitywatch_bucket_id_is_url_encoded() {
+        // A hostname can hold characters a path cannot; an unencoded one asked the server for
+        // something else, or for nothing at all.
+        assert_eq!(enc("aw-watcher-window_host"), "aw-watcher-window_host");
+        assert_eq!(enc("a b/c?d#e%f"), "a%20b%2Fc%3Fd%23e%25f");
+        assert_eq!(enc("h\u{e9}"), "h%C3%A9");
     }
 
     #[test]

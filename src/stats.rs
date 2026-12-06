@@ -177,18 +177,24 @@ fn load_events(conn: &Connection, src: Source, from_ts: i64, to_ts: i64) -> Resu
             // Raw process keys become the names people read.
             let names = crate::appnames::overrides(conn);
             let mut st = conn
-                .prepare("SELECT ts, app, title FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id")
+                .prepare("SELECT ts, app, title, secs FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id")
                 .map_err(e)?;
-            let rows: Vec<(i64, String, String)> = st
-                .query_map(params![from_ts, to_ts], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            let rows: Vec<(i64, String, String, Option<i64>)> = st
+                .query_map(params![from_ts, to_ts], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
                 .map_err(e)?
                 .collect::<Result<_, _>>()
                 .map_err(e)?;
             const MAX_GAP: i64 = 30; // same cap as `top` and `recap`
-            for (i, (ts, app, title)) in rows.iter().enumerate() {
-                let gap = match rows.get(i + 1) {
-                    Some((n, _, _)) => (n - ts).min(MAX_GAP),
-                    None => MAX_GAP,
+            for (i, (ts, app, title, secs)) in rows.iter().enumerate() {
+                // An imported stretch carries its own length, so an hour in front of one window is
+                // an hour. A row from the tracker has none: its length is the gap to the next
+                // sample, capped, which is what keeps a sleeping machine from reading as activity.
+                let gap = match secs {
+                    Some(s) => *s,
+                    None => match rows.get(i + 1) {
+                        Some((n, _, _, _)) => (n - ts).min(MAX_GAP),
+                        None => MAX_GAP,
+                    },
                 }
                 .max(0);
                 if gap == 0 {

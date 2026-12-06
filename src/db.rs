@@ -321,6 +321,11 @@ pub fn init(conn: &Connection) -> rusqlite::Result<()> {
         // Rows imported from ActivityWatch are marked so a re-import can replace them and they can
         // be told apart from what this app recorded itself.
         add_column_if_missing(conn, "samples", "source", "TEXT NOT NULL DEFAULT 'live'")?;
+        // How long the stretch this row describes actually lasted. Rows the tracker writes leave it
+        // empty: their length is the gap to the next sample, capped so a sleeping machine does not
+        // read as time in front of a window. Imported history carries its own duration, because one
+        // window event can be an hour and used to arrive as a single 30-second sample.
+        add_column_if_missing(conn, "samples", "secs", "INTEGER")?;
         // 'live' = recorded by the local tracker, 'export' = from a Spotify export (older rows too).
         add_column_if_missing(conn, "spotify_plays", "source", "TEXT NOT NULL DEFAULT 'export'")?;
         // 'live' = recorded from the media session, 'export' = Takeout.
