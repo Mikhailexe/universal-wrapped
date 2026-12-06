@@ -10,6 +10,7 @@ pub mod extension;
 pub mod github;
 pub mod ingest;
 pub mod instance;
+pub mod logsafe;
 pub mod nowplaying;
 pub mod progress;
 pub mod recap;

@@ -381,7 +381,7 @@ fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
     // Redirects are followed by hand, one hop at a time, so every destination is checked the same way
     // the first address is. A public site that redirects to 127.0.0.1 is the same attack as typing it.
     for _ in 0..4 {
-        let host = host_of(&url).ok_or_else(|| format!("{} is not a public website", url))?;
+        let host = host_of(&url).ok_or_else(|| format!("{} is not a public website", crate::logsafe::url_without_query(&url)))?;
         if !host_resolves_public(&host) {
             return Err(format!("{} resolves to an address that is not on the public internet", host));
         }
@@ -398,7 +398,9 @@ fn get_bytes(url: &str) -> Result<Vec<u8>, String> {
                     .ok_or_else(|| format!("{} redirects somewhere that is not public", host))?;
                 continue;
             }
-            Err(e) => return Err(e.to_string()),
+            // A transport error quotes the address it failed on, query string and all, so it is
+            // scrubbed before it can reach the page or the log.
+            Err(e) => return Err(crate::logsafe::scrub(&e.to_string())),
         };
         if (300..400).contains(&resp.status()) {
             let loc = resp.header("location").unwrap_or("").to_string();

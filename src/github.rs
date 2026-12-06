@@ -36,8 +36,11 @@ impl fmt::Display for GhError {
     }
 }
 
+/// Every failed request reports through here, so the message can never carry the token or the
+/// query string of the address it failed on: the token is only ever sent in a header, and the
+/// scrub is what keeps it out of the text even if a transport error quotes the URL back at us.
 fn err(status: Option<u16>, msg: String) -> GhError {
-    GhError { status, msg, retry_after: None }
+    GhError { status, msg: crate::logsafe::scrub(&msg), retry_after: None }
 }
 
 pub struct Client {
@@ -103,7 +106,7 @@ impl Client {
                     if let Some(secs) = resp.header("retry-after").and_then(|r| r.trim().parse::<u64>().ok()) {
                         return Err(GhError {
                             status: Some(code),
-                            msg: format!("GitHub asked to slow down (HTTP {}, secondary rate limit): wait {} seconds and sync again. Data fetched so far is kept.", code, secs),
+                            msg: crate::logsafe::scrub(&format!("GitHub asked to slow down (HTTP {}, secondary rate limit): wait {} seconds and sync again. Data fetched so far is kept.", code, secs)),
                             retry_after: Some(secs),
                         });
                     }
