@@ -694,10 +694,25 @@ X-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\nConnection: close\r\
     }
     if method == "GET" && target.split('?').next() == Some("/api/export") {
         let name = format!("universal-wrapped-{}.json", chrono::Local::now().format("%Y-%m-%d"));
-        return match crate::export::all_json(conn) {
-            Ok(body) => respond_download(&mut s, "200 OK", "application/json; charset=utf-8", &body, &name),
-            Err(e) => respond(&mut s, "500 Internal Server Error", "application/json; charset=utf-8", &json!({"ok": false, "error": e}).to_string()),
-        };
+        // Streamed straight to the connection, a table at a time: a big database is written as it is
+        // read instead of being built into one string first. No Content-Length, so the browser reads
+        // until the connection closes, which is what a download of unknown size does.
+        let head = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n\
+Content-Disposition: attachment; filename=\"{}\";\r\n\
+Content-Security-Policy: {}\r\nX-Content-Type-Options: nosniff\r\nX-Frame-Options: DENY\r\n\
+Referrer-Policy: no-referrer\r\nConnection: close\r\n\r\n",
+            name, CSP
+        );
+        if s.write_all(head.as_bytes()).is_err() {
+            return;
+        }
+        if let Err(e) = crate::export::write_json(conn, &mut s) {
+            // The header is already out, so the download is already broken: say why and stop rather
+            // than pretend a short file is the whole export.
+            eprintln!("export failed after the download started: {}", e);
+        }
+        return;
     }
     let (status, ctype, body) = route(conn, method, target);
     respond(&mut s, status, ctype, &body);

@@ -198,9 +198,29 @@ pub fn merge_other(conn: &Connection, path: &str) -> Value {
 /// Copies rows from another wrapped.db into this one. Existing rows are kept, duplicates ignored.
 fn merge_db(conn: &Connection, file: &Path) -> Value {
     let path = file.to_string_lossy().to_string();
+    // A file that is not a healthy SQLite database must be refused before anything is attached:
+    // ATTACH is lazy, so the first read is where a damaged file would fail, in the middle of the
+    // copy. `quick_check` reads the whole file and answers "ok" or names the damage.
+    {
+        let checked = match rusqlite::Connection::open_with_flags(&path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+            Ok(probe) => match probe.query_row("PRAGMA quick_check", [], |r| r.get::<_, String>(0)) {
+                Ok(v) if v == "ok" => Ok(()),
+                Ok(v) => Err(format!("that file is damaged: {}. Nothing was changed.", v)),
+                Err(e) => Err(format!("that file could not be checked: {}. Nothing was changed.", e)),
+            },
+            Err(e) => Err(format!("cannot open that file as a database: {}. Nothing was changed.", e)),
+        };
+        if let Err(e) = checked {
+            return fail(e);
+        }
+    }
     if let Err(e) = conn.execute("ATTACH DATABASE ?1 AS old", params![path]) {
         return fail(format!("cannot open that file as a database: {}", e));
     }
+    // The other file's schema is not ours: a view or a trigger in it can name functions of its own
+    // choosing, and SQLite would run them while the rows are copied. With trusted_schema off it will
+    // not, and the setting goes back to normal before this function returns.
+    let _ = conn.execute_batch("PRAGMA trusted_schema=OFF");
     let mut lines: Vec<String> = Vec::new();
     let res = (|| -> Result<(), String> {
         // ATTACH cannot run inside a transaction, the copying can: all or nothing.
@@ -233,9 +253,12 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
             // below. Every other table keeps its primary key: dropping it would bring the rows in
             // a second time under a null id, because SQLite does not treat a TEXT PRIMARY KEY as
             // NOT NULL.
+            // Column names come from the other file and end up inside the statement, so only plain
+            // identifiers are allowed through.
+            let safe = |c: &str| !c.is_empty() && c.chars().all(|ch| ch.is_ascii_alphanumeric() || ch == '_');
             let shared: Vec<String> = new_cols
                 .iter()
-                .filter(|c| old_cols.contains(c) && !(t == "samples" && c.as_str() == "id"))
+                .filter(|c| old_cols.contains(*c) && safe(c.as_str()) && !(t == "samples" && c.as_str() == "id"))
                 .cloned()
                 .collect();
             if shared.is_empty() {
@@ -259,6 +282,7 @@ fn merge_db(conn: &Connection, file: &Path) -> Value {
         Ok(())
     })();
     let _ = conn.execute("DETACH DATABASE old", []);
+    let _ = conn.execute_batch("PRAGMA trusted_schema=ON");
     match res {
         Ok(()) => json!({
             "ok": true,
@@ -337,6 +361,20 @@ mod tests {
     /// tracker and the imports fill are not all of it: the websites, the names he gave them and the
     /// GitHub sync marker are part of the record, and a merge that drops them makes a synced
     /// database read as never synced.
+    #[test]
+    fn merge_db_rejects_corrupt_database() {
+        let a = tmp("corrupt-target");
+        let target = crate::db::open(a.to_str().unwrap()).unwrap();
+        target.execute("INSERT INTO samples (ts, app, title) VALUES (1,'a','b')", []).unwrap();
+        let bad = tmp("corrupt-source");
+        std::fs::write(&bad, b"this is a text file pretending to be a database").unwrap();
+        let out = merge_other(&target, bad.to_str().unwrap());
+        assert_eq!(out["ok"], serde_json::json!(false), "{}", out);
+        let n: i64 = target.query_row("SELECT COUNT(*) FROM samples", [], |r| r.get(0)).unwrap();
+        assert_eq!(n, 1, "a refused file must leave the destination exactly as it was");
+        let _ = std::fs::remove_file(&bad);
+    }
+
     #[test]
     fn merge_copies_every_table_the_app_writes() {
         let a = tmp("target-all");

@@ -10,50 +10,86 @@ use std::path::Path;
 /// app writes is reachable from one of them, so no source can be deleted in the app but missed here.
 pub const SCOPES: &[&str] = &["all", "screen", "spotify", "youtube", "github"];
 
-fn rows_json(conn: &Connection, table: &str) -> rusqlite::Result<Vec<Value>> {
-    let mut st = conn.prepare(&format!("SELECT * FROM {}", table))?;
-    let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
-    let mut out = Vec::new();
-    let mut rows = st.query([])?;
-    while let Some(r) = rows.next()? {
-        let mut m = Map::new();
-        for (i, n) in names.iter().enumerate() {
-            let v = match r.get_ref(i)? {
-                ValueRef::Null => Value::Null,
-                ValueRef::Integer(i) => json!(i),
-                ValueRef::Real(f) => json!(f),
-                ValueRef::Text(t) => json!(String::from_utf8_lossy(t).to_string()),
-                ValueRef::Blob(_) => json!(null),
-            };
-            m.insert(n.clone(), v);
-        }
-        out.push(Value::Object(m));
+/// One row as a JSON object. Blobs (a stored favicon) become null: an icon is not a value a person
+/// can read, and writing the bytes out as base64 would triple the file for nothing.
+fn row_value(names: &[String], r: &rusqlite::Row) -> rusqlite::Result<Value> {
+    let mut m = Map::new();
+    for (i, n) in names.iter().enumerate() {
+        let v = match r.get_ref(i)? {
+            ValueRef::Null => Value::Null,
+            ValueRef::Integer(i) => json!(i),
+            ValueRef::Real(f) => json!(f),
+            ValueRef::Text(t) => json!(String::from_utf8_lossy(t).to_string()),
+            ValueRef::Blob(_) => json!(null),
+        };
+        m.insert(n.clone(), v);
     }
-    Ok(out)
+    Ok(Value::Object(m))
 }
 
-/// The whole database as one JSON document: every row of every table, plus where it came from.
-pub fn all_json(conn: &Connection) -> Result<String, String> {
-    let mut out = Map::new();
-    out.insert("app".into(), json!("Universal Wrapped"));
-    out.insert("format".into(), json!(1));
-    out.insert("exported_at".into(), json!(crate::recap::rfc3339_utc(chrono::Local::now().timestamp())));
-    out.insert("db".into(), json!(conn.path().unwrap_or_default()));
+/// Streams the whole database as one JSON document, a table at a time and a row at a time, so a
+/// large export never sits in memory as one string. The caller owns the writer and the framing.
+pub fn write_json<W: std::io::Write>(conn: &Connection, out: &mut W) -> Result<(), String> {
+    let io = |e: std::io::Error| e.to_string();
+    let mut first = true;
+    out.write_all(b"{").map_err(io)?;
     // Settings are not history. That table holds the GitHub token, encrypted for this Windows
     // account, and the export is a plain file anyone could open; it is left out on purpose and the
     // document says so, so a person comparing the file with the app sees a decision, not a gap.
-    out.insert(
-        "not_included".into(),
-        json!(format!(
-            "{}: the app's settings and the saved GitHub token are never exported",
-            db::settings_tables().join(", ")
-        )),
-    );
-    for t in db::history_tables() {
-        let rows = rows_json(conn, t).map_err(|e| format!("{}: {}", t, e))?;
-        out.insert(t.to_string(), json!(rows));
+    let head: [(&str, Value); 5] = [
+        ("app", json!("Universal Wrapped")),
+        ("format", json!(1)),
+        ("exported_at", json!(crate::recap::rfc3339_utc(chrono::Local::now().timestamp()))),
+        ("db", json!(conn.path().unwrap_or_default())),
+        (
+            "not_included",
+            json!(format!(
+                "{}: the app's settings and the saved GitHub token are never exported",
+                db::settings_tables().join(", ")
+            )),
+        ),
+    ];
+    for (k, v) in head.iter() {
+        if !first {
+            out.write_all(b",").map_err(io)?;
+        }
+        first = false;
+        serde_json::to_writer(&mut *out, &Value::String((*k).to_string())).map_err(|e| e.to_string())?;
+        out.write_all(b":").map_err(io)?;
+        serde_json::to_writer(&mut *out, v).map_err(|e| e.to_string())?;
     }
-    serde_json::to_string(&Value::Object(out)).map_err(|e| e.to_string())
+    for t in db::history_tables() {
+        if !first {
+            out.write_all(b",").map_err(io)?;
+        }
+        first = false;
+        serde_json::to_writer(&mut *out, &Value::String(t.to_string())).map_err(|e| e.to_string())?;
+        out.write_all(b":[").map_err(io)?;
+        {
+            let mut st = conn.prepare(&format!("SELECT * FROM {}", t)).map_err(|e| format!("{}: {}", t, e))?;
+            let names: Vec<String> = st.column_names().iter().map(|s| s.to_string()).collect();
+            let mut rows = st.query([]).map_err(|e| format!("{}: {}", t, e))?;
+            let mut first_row = true;
+            while let Some(r) = rows.next().map_err(|e| format!("{}: {}", t, e))? {
+                if !first_row {
+                    out.write_all(b",").map_err(io)?;
+                }
+                first_row = false;
+                let v = row_value(&names, r).map_err(|e| format!("{}: {}", t, e))?;
+                serde_json::to_writer(&mut *out, &v).map_err(|e| e.to_string())?;
+            }
+        }
+        out.write_all(b"]").map_err(io)?;
+    }
+    out.write_all(b"}").map_err(io)?;
+    Ok(())
+}
+
+/// The same document as one string. For tests and small files; the download path streams instead.
+pub fn all_json(conn: &Connection) -> Result<String, String> {
+    let mut buf: Vec<u8> = Vec::new();
+    write_json(conn, &mut buf)?;
+    String::from_utf8(buf).map_err(|e| e.to_string())
 }
 
 fn scope_label(scope: &str) -> &'static str {
@@ -127,15 +163,53 @@ pub fn delete(conn: &Connection, scope: &str, also_imports: bool) -> Result<Valu
         }
     }
     tx.commit().map_err(|e| e.to_string())?;
-    let _ = conn.execute("VACUUM", []);
+    // The vacuum rewrites the file without the deleted pages, and its own writes go through the
+    // write-ahead log, so the log is folded back in afterwards: that is the moment the old pages
+    // are really gone. Both steps are reported. Claiming a complete purge after a vacuum that
+    // failed, or with the pages still in a log, would be a lie.
+    let mut warnings: Vec<String> = Vec::new();
+    let vacuum = match conn.execute("VACUUM", []) {
+        Ok(_) => json!("ok"),
+        Err(e) => {
+            warnings.push(format!("the file could not be shrunk: {}", e));
+            json!(e.to_string())
+        }
+    };
+    let checkpoint = match conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?))
+    }) {
+        Ok((busy, log, done)) => {
+            if busy != 0 {
+                warnings.push(format!("the write-ahead log was busy, {} page(s) left", log.saturating_sub(done)));
+            }
+            json!({"ok": busy == 0, "log_pages": log, "checkpointed": done})
+        }
+        Err(e) => {
+            warnings.push(format!("the write-ahead log could not be folded back: {}", e));
+            json!({"ok": false, "error": e.to_string()})
+        }
+    };
     let imports_removed = if also_imports { remove_imports(conn, scope) } else { 0 };
+    let mut message = format!(
+        "Deleted {}{}{}.",
+        scope_label(scope),
+        if scope == "all" { ", including the saved settings and the GitHub token" } else { "" },
+        if imports_removed > 0 { format!(" and {} raw file(s) in imports", imports_removed) } else { String::new() }
+    );
+    // A failure here is not a detail for a log. The page has just told him the data is gone, so it
+    // has to say when the file itself could not be shrunk or the log still holds the old pages.
+    if !warnings.is_empty() {
+        message = format!("{} The file itself: {}.", message, warnings.join("; "));
+    }
+    let ok = warnings.is_empty();
     Ok(json!({
-        "ok": true,
+        "ok": ok,
         "removed": removed,
+        "vacuum": vacuum,
+        "checkpoint": checkpoint,
+        "warnings": warnings,
         "imports_removed": imports_removed,
-        "message": format!("Deleted {}{}{}.", scope_label(scope),
-            if scope == "all" { ", including the saved settings and the GitHub token" } else { "" },
-            if imports_removed > 0 { format!(" and {} raw file(s) in imports", imports_removed) } else { String::new() }),
+        "message": message,
     }))
 }
 
@@ -233,6 +307,56 @@ mod tests {
         let n: i64 = conn.query_row("SELECT COUNT(*) FROM app_settings", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0, "delete all left the saved settings behind");
         assert_eq!(out["removed"]["app_settings"], 2);
+    }
+
+    /// A writer that refuses after a few bytes, like a connection the browser closed mid-download.
+    struct Closed(usize);
+    impl std::io::Write for Closed {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            if self.0 < 200 {
+                self.0 += b.len();
+                Ok(b.len())
+            } else {
+                Err(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "closed"))
+            }
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn export_writes_through_the_writer_instead_of_building_one_string() {
+        let conn = seeded();
+        let mut w = Closed(0);
+        let err = write_json(&conn, &mut w).unwrap_err();
+        assert!(err.contains("closed"), "the writer's own failure has to come back: {}", err);
+    }
+
+    fn file_db(name: &str) -> (Connection, std::path::PathBuf) {
+        let p = std::env::temp_dir().join(format!("uw-export-{}-{}.db", std::process::id(), name));
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", p.to_string_lossy(), suffix));
+        }
+        let conn = crate::db::open(p.to_str().unwrap()).unwrap();
+        (conn, p)
+    }
+
+    #[test]
+    fn delete_checkpoints_wal() {
+        let (conn, path) = file_db("wal");
+        conn.execute("INSERT INTO samples (ts, app, title) VALUES (1000, 'Code.exe', 'main.rs')", []).unwrap();
+        let out = delete(&conn, "all", false).unwrap();
+        assert_eq!(out["ok"], true, "{}", out);
+        assert_eq!(out["vacuum"], "ok", "{}", out);
+        assert_eq!(out["checkpoint"]["ok"], true, "{}", out);
+        // The deleted pages have to leave the log too, or the file still holds them.
+        let wal = format!("{}-wal", path.to_string_lossy());
+        let size = std::fs::metadata(&wal).map(|m| m.len()).unwrap_or(0);
+        assert_eq!(size, 0, "the write-ahead log still holds pages");
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{}", path.to_string_lossy(), suffix));
+        }
     }
 
     #[test]
