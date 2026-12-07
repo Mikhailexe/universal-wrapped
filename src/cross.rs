@@ -29,25 +29,43 @@ impl Cross {
     }
 }
 
+/// Adds one interval, never starting it before the one already there. `overlap_secs` needs a
+/// disjoint list, and a minute cannot be two minutes even when an import and the live tracker both
+/// describe it.
+fn push_interval(out: &mut Vec<(i64, i64)>, start: i64, end: i64) {
+    let start = out.last().map_or(start, |last| start.max(last.1));
+    if end > start {
+        out.push((start, end));
+    }
+}
+
 /// Intervals where the tracker saw the PC in use. A gap longer than `max_gap` is not time in front
-/// of the screen, so it ends the interval instead of stretching it.
+/// of the screen, so it ends the interval instead of stretching it. A row that carries its own
+/// length counts at that length: an ActivityWatch import writes one row per stretch with the
+/// seconds it really lasted, and the rest of the app already counts it that way.
 fn tracked_intervals(conn: &Connection, from_ts: i64, to_ts: i64, max_gap: i64) -> rusqlite::Result<Vec<(i64, i64)>> {
-    let mut stmt = conn.prepare("SELECT ts FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts")?;
+    let mut stmt = conn.prepare("SELECT ts, secs FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id")?;
     let mut rows = stmt.query(params![from_ts, to_ts])?;
     let mut out: Vec<(i64, i64)> = Vec::new();
-    let mut prev: Option<i64> = None;
+    let mut prev: Option<(i64, Option<i64>)> = None;
     while let Some(r) = rows.next()? {
         let ts: i64 = r.get(0)?;
-        if let Some(p) = prev {
-            let end = (p + max_gap).min(ts);
-            if end > p {
-                out.push((p, end));
-            }
+        let secs: Option<i64> = r.get(1)?;
+        if let Some((p, psecs)) = prev {
+            let end = match psecs {
+                Some(s) => p + s,
+                None => (p + max_gap).min(ts),
+            };
+            push_interval(&mut out, p, end);
         }
-        prev = Some(ts);
+        prev = Some((ts, secs));
     }
-    if let Some(p) = prev {
-        out.push((p, (p + max_gap).min(to_ts)));
+    if let Some((p, psecs)) = prev {
+        let end = match psecs {
+            Some(s) => p + s,
+            None => (p + max_gap).min(to_ts),
+        };
+        push_interval(&mut out, p, end);
     }
     Ok(out)
 }
@@ -130,6 +148,15 @@ mod tests {
         c
     }
 
+    /// A row as the ActivityWatch import writes it: one stretch with the seconds it lasted.
+    fn imported(c: &Connection, ts: i64, secs: i64, app: &str) {
+        c.execute(
+            "INSERT INTO samples (ts, app, title, source, secs) VALUES (?1, ?2, '', 'activitywatch', ?3)",
+            params![ts, app, secs],
+        )
+        .unwrap();
+    }
+
     fn play(c: &Connection, ended: &str, ms: i64) {
         c.execute(
             "INSERT INTO spotify_plays (ended_at, artist, track, album, ms_played, week) VALUES (?1,'a','t','b',?2,'2026-W01')",
@@ -190,6 +217,43 @@ mod tests {
         assert_eq!(x.music_secs, 40);
         assert_eq!(x.plays, 2);
         assert!(x.share() <= 100.0, "share went past 100%: {}", x.share());
+    }
+
+    /// An imported stretch is as long as it really was. Capping it at the 30-second gap the tracker
+    /// needs threw away most of an imported day, and the share was then computed against a screen
+    /// time far smaller than the one the same page showed.
+    #[test]
+    fn an_imported_stretch_counts_its_real_length() {
+        let c = mem();
+        imported(&c, 0, 600, "Code.exe");
+        db::insert_sample(&c, 700, "Code.exe", "").unwrap();
+        // A minute of music inside the imported ten minutes.
+        play(&c, "1970-01-01T00:05:00+00:00", 60_000);
+        let x = music_over_screen(&c, 0, 1000, 30).unwrap();
+        assert_eq!(x.tracked_secs, 630, "600 s imported + the tracker's 30 s cap");
+        assert_eq!(x.music_secs, 60);
+        assert!(x.share() < 100.0);
+    }
+
+    /// The number this module divides by has to be the same "time at the screen" the recap and the
+    /// stats page print, or the share is a fraction of two different totals.
+    #[test]
+    fn tracked_time_is_the_same_total_the_rest_of_the_app_uses() {
+        let c = mem();
+        imported(&c, 0, 600, "Code.exe");
+        imported(&c, 600, 300, "chrome.exe");
+        db::insert_sample(&c, 1000, "Code.exe", "").unwrap();
+        db::insert_sample(&c, 1010, "Code.exe", "").unwrap();
+        db::insert_sample(&c, 1200, "Code.exe", "").unwrap();
+        let screen: i64 = crate::report::top_apps(&c, 0, 2000, 30, usize::MAX)
+            .unwrap()
+            .iter()
+            .map(|(_, s)| *s)
+            .sum();
+        let x = music_over_screen(&c, 0, 2000, 30).unwrap();
+        assert_eq!(x.tracked_secs, screen);
+        // 600 imported + 300 imported + 10 to the next sample + two capped tails of 30.
+        assert_eq!(screen, 600 + 300 + 10 + 30 + 30);
     }
 
     #[test]
