@@ -43,7 +43,7 @@ fn push_interval(out: &mut Vec<(i64, i64)>, start: i64, end: i64) {
 /// of the screen, so it ends the interval instead of stretching it. A row that carries its own
 /// length counts at that length: an ActivityWatch import writes one row per stretch with the
 /// seconds it really lasted, and the rest of the app already counts it that way.
-fn tracked_intervals(conn: &Connection, from_ts: i64, to_ts: i64, max_gap: i64) -> rusqlite::Result<Vec<(i64, i64)>> {
+pub(crate) fn tracked_intervals(conn: &Connection, from_ts: i64, to_ts: i64, max_gap: i64) -> rusqlite::Result<Vec<(i64, i64)>> {
     let mut stmt = conn.prepare("SELECT ts, secs FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id")?;
     let mut rows = stmt.query(params![from_ts, to_ts])?;
     let mut out: Vec<(i64, i64)> = Vec::new();

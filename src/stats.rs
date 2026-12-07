@@ -339,9 +339,36 @@ fn row_count(conn: &Connection, src: Source) -> i64 {
     conn.query_row(&format!("SELECT COUNT(*) FROM {}", table), [], |r| r.get(0)).unwrap_or(0)
 }
 
-/// How much of the period the tracker actually recorded. A minute counts as covered when at least
-/// one sample falls in it. Days before the first sample are left out of the denominator: the
-/// question is "of the time this PC was being tracked, how much did we see", never "was it off".
+/// Seconds of tracked time per local day in `[start, end)`, as whole minutes.
+///
+/// The intervals are the ones the cross number uses, so every page answers "time at the screen"
+/// the same way: a row with its own length counts at that length, a tracker row at the capped gap
+/// to the next sample, and the stretches are merged so a minute an import and the live tracker
+/// both describe counts once. A stretch that runs past midnight is split at the boundary, and no
+/// day is credited more time than it has.
+fn covered_per_day(conn: &Connection, start: i64, end: i64) -> Vec<(String, i64)> {
+    const MAX_GAP: i64 = 30; // the same cap `top`, `recap` and `cross` use
+    let mut per: HashMap<NaiveDate, i64> = HashMap::new();
+    for (a, b) in crate::cross::tracked_intervals(conn, start, end, MAX_GAP).unwrap_or_default() {
+        let (mut t, b) = (a.max(start), b.min(end));
+        while t < b {
+            let Some(day) = local(t).map(|l| l.date_naive()) else { break };
+            let next = local_midnight(day + Duration::days(1)).max(t + 1).min(b);
+            *per.entry(day).or_insert(0) += next - t;
+            t = next;
+        }
+    }
+    let mut v: Vec<(String, i64)> = per
+        .into_iter()
+        .map(|(d, secs)| (d.format("%Y-%m-%d").to_string(), secs.min(86_400) / 60))
+        .collect();
+    v.sort();
+    v
+}
+
+/// How much of the period the tracker actually recorded, per day. Days before the first sample are
+/// left out of the denominator: the question is "of the time this PC was being tracked, how much
+/// did we see", never "was it off".
 fn coverage_json(conn: &Connection, from_ts: i64, to_ts: i64, first_ts: Option<i64>) -> Value {
     let Some(first) = first_ts else { return Value::Null };
     let start = from_ts.max(first);
@@ -349,17 +376,7 @@ fn coverage_json(conn: &Connection, from_ts: i64, to_ts: i64, first_ts: Option<i
     if end <= start {
         return Value::Null;
     }
-    let mut per_day: Vec<(String, i64)> = Vec::new();
-    if let Ok(mut st) = conn.prepare(
-        "SELECT date(ts, 'unixepoch', 'localtime') AS d, COUNT(DISTINCT ts / 60) AS m \
-         FROM samples WHERE ts >= ?1 AND ts < ?2 GROUP BY d ORDER BY d",
-    ) {
-        if let Ok(rows) = st.query_map(params![start, end], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))) {
-            for row in rows.flatten() {
-                per_day.push(row);
-            }
-        }
-    }
+    let mut per_day: Vec<(String, i64)> = covered_per_day(conn, start, end);
     let minutes: i64 = per_day.iter().map(|(_, m)| *m).sum();
     // Share of the time that has actually passed in this period, not of a full calendar day:
     // "today" at noon should not be judged against 24 hours.
@@ -738,6 +755,43 @@ mod tests {
         assert_eq!(tabs[0]["rows"].as_array().unwrap().len(), 1, "only the video is on the videos tab");
         assert_eq!(v["kpis"][0]["value"], 1, "videos watched: {:?}", v["kpis"][0]);
         assert_eq!(v["kpis"][2]["value"], 1, "unique videos: {:?}", v["kpis"][2]);
+    }
+
+    /// An imported stretch covers as many minutes as it lasted. Counting distinct sample minutes
+    /// scored a ten-minute ActivityWatch stretch as one minute, so the coverage bar on any period
+    /// with imported history read far lower than the screen time next to it.
+    #[test]
+    fn an_imported_stretch_covers_its_real_minutes() {
+        let c = mem();
+        let day = Local::now().date_naive();
+        let start = local_midnight(day);
+        c.execute(
+            "INSERT INTO samples (ts, app, title, source, secs) VALUES (?1, 'Code.exe', '', 'activitywatch', 600)",
+            params![start + 3600],
+        )
+        .unwrap();
+        crate::db::insert_sample(&c, start + 7200, "Code.exe", "").unwrap();
+        let v = covered_per_day(&c, start, start + 86_400);
+        // 600 s imported, plus the live row's capped tail of 30 s.
+        assert_eq!(v, vec![(day.format("%Y-%m-%d").to_string(), 10)]);
+    }
+
+    /// A stretch that runs past midnight belongs to both days, and to neither of them twice.
+    #[test]
+    fn a_stretch_across_midnight_is_split_between_the_days() {
+        let c = mem();
+        let day = Local::now().date_naive();
+        let midnight = local_midnight(day + Duration::days(1));
+        let start = midnight - 600;
+        c.execute(
+            "INSERT INTO samples (ts, app, title, source, secs) VALUES (?1, 'Code.exe', '', 'activitywatch', 1200)",
+            params![start],
+        )
+        .unwrap();
+        let v = covered_per_day(&c, start, midnight + 600);
+        assert_eq!(v.len(), 2, "{:?}", v);
+        assert_eq!(v[0], (day.format("%Y-%m-%d").to_string(), 10));
+        assert_eq!(v[1], ((day + Duration::days(1)).format("%Y-%m-%d").to_string(), 10));
     }
 
     /// A source with nothing imported must never read as a week of zeroes: every number is blank
