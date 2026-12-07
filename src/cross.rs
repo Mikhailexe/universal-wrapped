@@ -92,17 +92,31 @@ fn overlap_secs(a: &[(i64, i64)], b: &[(i64, i64)]) -> i64 {
     total
 }
 
+/// The same intervals with overlaps merged, so a moment that two plays cover counts once.
+/// Playback does not overlap, but the data can: an export imported over days the tracker also
+/// recorded leaves the same song twice, a few seconds apart (README), and a live play that started
+/// before the previous one ended would be counted twice without this.
+fn merge(intervals: &[(i64, i64)]) -> Vec<(i64, i64)> {
+    let mut out: Vec<(i64, i64)> = Vec::with_capacity(intervals.len());
+    for &(start, end) in intervals {
+        match out.last_mut() {
+            Some(last) if start <= last.1 => last.1 = last.1.max(end),
+            _ => out.push((start, end)),
+        }
+    }
+    out
+}
+
 pub fn music_over_screen(conn: &Connection, from_ts: i64, to_ts: i64, max_gap: i64) -> rusqlite::Result<Cross> {
     let tracked = tracked_intervals(conn, from_ts, to_ts, max_gap)?;
     let plays = play_intervals(conn, from_ts, to_ts)?;
     let tracked_secs: i64 = tracked.iter().map(|(a, b)| b - a).sum();
-    let music_secs = overlap_secs(&tracked, &plays);
-    let plays_in_range: i64 = conn.query_row(
-        "SELECT COUNT(*) FROM spotify_plays WHERE ms_played > 0",
-        [],
-        |r| r.get(0),
-    )?;
-    Ok(Cross { tracked_secs, music_secs, plays: plays_in_range })
+    let music_secs = overlap_secs(&tracked, &merge(&plays));
+    // The plays this period used, not every play ever imported: `play_intervals` has already
+    // dropped the ones outside the window, and the old count read the whole table instead, so a
+    // week's recap reported the lifetime number of plays.
+    let plays = plays.len() as i64;
+    Ok(Cross { tracked_secs, music_secs, plays })
 }
 
 #[cfg(test)]
@@ -140,8 +154,42 @@ mod tests {
         let x = music_over_screen(&c, 0, 100, 30).unwrap();
         assert_eq!(x.tracked_secs, 50); // 10 + 10 + 30
         assert_eq!(x.music_secs, 35); // 25 + 10
-        assert_eq!(x.plays, 3);
+        assert_eq!(x.plays, 2); // the song from the hour before is not one of them
         assert!((x.share() - 70.0).abs() < 0.001);
+    }
+
+    /// The table holds every play ever imported, so a period has to ask for its own plays: a week
+    /// used to report the lifetime count next to that week's screen time.
+    #[test]
+    fn plays_are_the_ones_in_the_period() {
+        let c = mem();
+        for ts in [0i64, 10] {
+            db::insert_sample(&c, ts, "Code.exe", "").unwrap();
+        }
+        play(&c, "1970-01-01T00:00:20+00:00", 10_000);
+        // A month earlier, still in the table, still not part of this period.
+        play(&c, "1969-12-01T00:00:20+00:00", 10_000);
+        let x = music_over_screen(&c, 0, 100, 30).unwrap();
+        assert_eq!(x.plays, 1);
+    }
+
+    /// An export imported over the days the tracker recorded leaves the same song twice. Two plays
+    /// covering the same seconds are one stretch of music, not two: counting both pushed the share
+    /// past 100%.
+    #[test]
+    fn overlapping_plays_are_counted_once() {
+        let c = mem();
+        for ts in [0i64, 10, 20] {
+            db::insert_sample(&c, ts, "Code.exe", "").unwrap();
+        }
+        // 60 s ending at 40 covers -20..40, 30 s ending at 30 covers 0..30: together 0..40.
+        play(&c, "1970-01-01T00:00:40+00:00", 60_000);
+        play(&c, "1970-01-01T00:00:30+00:00", 30_000);
+        let x = music_over_screen(&c, 0, 100, 30).unwrap();
+        assert_eq!(x.tracked_secs, 50);
+        assert_eq!(x.music_secs, 40);
+        assert_eq!(x.plays, 2);
+        assert!(x.share() <= 100.0, "share went past 100%: {}", x.share());
     }
 
     #[test]
