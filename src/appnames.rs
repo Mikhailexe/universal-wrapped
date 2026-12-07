@@ -202,22 +202,29 @@ pub fn set(conn: &Connection, app: &str, name: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Seconds per raw app key in a window. A sample counts for at most `max_gap` seconds, the same
-/// cap the report uses, so a gap in tracking is not credited to the app in front when it stopped.
+/// Seconds per raw app key in a window, with the same rule as the report and the screen page: a row
+/// that carries its own length is counted at that length, so an imported stretch of ten minutes is
+/// ten minutes and not thirty seconds. A row the tracker wrote has no length of its own, so it
+/// counts for the gap to the next sample, capped at `max_gap`, which is what keeps a gap in tracking
+/// from being credited to the app that was in front when it stopped.
 pub fn seen(conn: &Connection, from_ts: i64, to_ts: i64, max_gap: i64) -> rusqlite::Result<Vec<(String, i64)>> {
-    let mut stmt = conn.prepare("SELECT ts, app FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id")?;
+    let mut stmt = conn.prepare("SELECT ts, app, secs FROM samples WHERE ts >= ?1 AND ts < ?2 ORDER BY ts, id")?;
     let mut totals: HashMap<String, i64> = HashMap::new();
-    let mut prev: Option<(i64, String)> = None;
+    let mut prev: Option<(i64, String, Option<i64>)> = None;
     let mut rows = stmt.query(params![from_ts, to_ts])?;
     while let Some(r) = rows.next()? {
-        let (ts, app): (i64, String) = (r.get(0)?, r.get(1)?);
-        if let Some((pts, papp)) = prev.take() {
-            *totals.entry(papp).or_insert(0) += (ts - pts).min(max_gap).max(0);
+        let (ts, app, secs): (i64, String, Option<i64>) = (r.get(0)?, r.get(1)?, r.get(2)?);
+        if let Some((pts, papp, psecs)) = prev.take() {
+            let w = match psecs {
+                Some(s) => s,
+                None => (ts - pts).min(max_gap),
+            };
+            *totals.entry(papp).or_insert(0) += w.max(0);
         }
-        prev = Some((ts, app));
+        prev = Some((ts, app, secs));
     }
-    if let Some((_, papp)) = prev {
-        *totals.entry(papp).or_insert(0) += max_gap.max(0);
+    if let Some((_, papp, psecs)) = prev {
+        *totals.entry(papp).or_insert(0) += psecs.unwrap_or(max_gap).max(0);
     }
     let mut v: Vec<(String, i64)> = totals.into_iter().collect();
     v.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
