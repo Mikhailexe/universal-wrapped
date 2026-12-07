@@ -311,4 +311,37 @@ mod tests {
         assert_eq!(get("Code.exe"), 20);
         assert_eq!(get("chrome.exe"), 60);
     }
+    /// A row that carries its own length is counted at that length here too: an imported stretch of
+    /// ten minutes is ten minutes on the Data page, not the 30-second cap that exists for a tracker
+    /// row whose length is the gap to the next sample.
+    #[test]
+    fn seen_counts_an_imported_stretch_at_its_own_length() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::init(&c).unwrap();
+        c.execute(
+            "INSERT INTO samples (ts, app, title, source, secs) VALUES (0, 'chrome.exe', '', 'activitywatch', 600)",
+            [],
+        )
+        .unwrap();
+        let v = seen(&c, 0, 1000, 30).unwrap();
+        assert_eq!(v, vec![("chrome.exe".to_string(), 600)], "an imported stretch is its own length: {:?}", v);
+    }
+
+    /// And the cap still applies to the rows the tracker wrote, even with an imported row beside
+    /// them: their length is the gap to the next sample, and a long gap means the tracker was off.
+    #[test]
+    fn seen_still_caps_a_tracker_row_beside_an_imported_one() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::init(&c).unwrap();
+        crate::db::insert_sample(&c, 0, "Code.exe", "").unwrap();
+        c.execute(
+            "INSERT INTO samples (ts, app, title, source, secs) VALUES (200, 'chrome.exe', '', 'activitywatch', 600)",
+            [],
+        )
+        .unwrap();
+        let v = seen(&c, 0, 2000, 30).unwrap();
+        let get = |k: &str| v.iter().find(|(a, _)| a == k).map(|(_, s)| *s).unwrap();
+        assert_eq!(get("Code.exe"), 30, "a 200 s gap between tracker rows is capped: {:?}", v);
+        assert_eq!(get("chrome.exe"), 600, "the imported row keeps its own length: {:?}", v);
+    }
 }
